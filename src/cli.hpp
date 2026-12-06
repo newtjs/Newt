@@ -1,0 +1,317 @@
+#pragma once
+
+// Subcomandos de muonic: init y build. Se mantienen fuera de main.cpp para
+// que el arranque normal siga siendo simple.
+
+#include <filesystem>
+#include <cctype>
+#include <fstream>
+#include <iostream>
+#include <regex>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <algorithm>
+
+namespace fs = std::filesystem;
+
+namespace muonic_cli {
+
+inline std::string Sanitize(const std::string& value) {
+    std::string out;
+    for (char c : value) {
+        if (std::isalnum(static_cast<unsigned char>(c))) out += c;
+        else if (!out.empty() && out.back() != '-') out += '-';
+    }
+    while (!out.empty() && out.back() == '-') out.pop_back();
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
+        return std::tolower(c);
+    });
+    return out.empty() ? "muonic-app" : out;
+}
+
+inline void WriteFile(const fs::path& path, const std::string& contents,
+                      bool overwrite = false) {
+    if (!overwrite && fs::exists(path)) return;
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream file(path, std::ios::trunc);
+    if (file.is_open()) file << contents;
+}
+
+inline std::string ReadFile(const fs::path& path) {
+    std::ifstream file(path);
+    if (!file.is_open()) return "";
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+
+inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
+    if (argc < 2 || std::string(argv[1]) != "init") return false;
+
+    const fs::path target = argc > 2
+        ? fs::absolute(fs::path(argv[2]))
+        : fs::current_path();
+    const std::string folderName = target.filename().string();
+    const std::string name = folderName.empty() ? "muonic-app" : folderName;
+
+    std::error_code ec;
+    fs::create_directories(target / "assets", ec);
+    fs::create_directories(target / "src", ec);
+
+    WriteFile(target / "package.json",
+        "{\n"
+        "  \"name\": \"" + name + "\",\n"
+        "  \"version\": \"0.1.0\",\n"
+        "  \"main\": \"main.js\",\n"
+        "  \"scripts\": {\n"
+        "    \"start\": \"muonic .\"\n"
+        "  }\n"
+        "}\n");
+
+    WriteFile(target / "muonic.json",
+        "{\n"
+        "  \"name\": \"" + name + "\",\n"
+        "  \"width\": 1000,\n"
+        "  \"height\": 700,\n"
+        "  \"frame\": true,\n"
+        "  \"icon\": \"assets/icon.png\"\n"
+        "}\n");
+
+    WriteFile(target / ".muonicignore",
+        ".git/\ndist/\n*.log\n.DS_Store\n");
+
+    WriteFile(target / "main.js",
+        "'use strict';\n\n"
+        "const { app, BrowserWindow, ipcMain } = require('muonic');\n\n"
+        "app.whenReady().then(() => {\n"
+        "  ipcMain.handle('app:info', () => ({\n"
+        "    name: app.getName(),\n"
+        "    version: app.getVersion(),\n"
+        "    platform: process.platform\n"
+        "  }));\n\n"
+        "  const win = new BrowserWindow({\n"
+        "    width: 1000,\n"
+        "    height: 700,\n"
+        "    title: app.getName(),\n"
+        "    frame: true,\n"
+        "    icon: 'assets/icon.png',\n"
+        "    preload: 'preload.js'\n"
+        "  });\n"
+        "  win.loadFile('src/index.html');\n"
+        "});\n");
+
+    WriteFile(target / "preload.js",
+        "'use strict';\n\n"
+        "const { contextBridge, ipcRenderer } = require('muonic');\n\n"
+        "contextBridge.exposeInMainWorld('api', {\n"
+        "  getInfo: () => ipcRenderer.invoke('app:info'),\n"
+        "  platform: process.platform\n"
+        "});\n");
+
+    WriteFile(target / "src" / "index.html",
+        "<!DOCTYPE html>\n"
+        "<html lang=\"en\">\n"
+        "<head>\n"
+        "  <meta charset=\"UTF-8\" />\n"
+        "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n"
+        "  <title>" + name + "</title>\n"
+        "  <link rel=\"stylesheet\" href=\"styles.css\" />\n"
+        "</head>\n"
+        "<body>\n"
+        "  <main>\n"
+        "    <h1>" + name + "</h1>\n"
+        "    <p>Tu aplicación Muonic.js está lista.</p>\n"
+        "    <pre id=\"info\">Cargando información…</pre>\n"
+        "  </main>\n"
+        "  <script>\n"
+        "    async function init() {\n"
+        "      if (!window.api) { setTimeout(init, 100); return; }\n"
+        "      const info = await window.api.getInfo();\n"
+        "      document.getElementById('info').textContent =\n"
+        "        JSON.stringify(info, null, 2);\n"
+        "    }\n"
+        "    init();\n"
+        "  </script>\n"
+        "</body>\n"
+        "</html>\n");
+
+    WriteFile(target / "src" / "styles.css",
+        ":root { color-scheme: dark; }\n"
+        "* { box-sizing: border-box; margin: 0; padding: 0; }\n"
+        "body {\n"
+        "  min-height: 100vh; display: flex; align-items: center;\n"
+        "  justify-content: center; background: #1c1815; color: #f4f1ee;\n"
+        "  font-family: system-ui, -apple-system, sans-serif;\n"
+        "}\n"
+        "main { text-align: center; }\n"
+        "h1 { color: #facc15; margin-bottom: 8px; }\n"
+        "p { color: #9e958e; margin-bottom: 20px; }\n"
+        "pre {\n"
+        "  padding: 16px 20px; background: #25201c;\n"
+        "  border: 1px solid #38302a; border-radius: 6px;\n"
+        "  color: #facc15; text-align: left;\n"
+        "}\n");
+
+    const fs::path defaultIcon =
+        shellAppDir / "chrome" / "icons" / "default" / "muonic-window.png";
+    if (fs::exists(defaultIcon)) {
+        std::error_code copyError;
+        fs::copy_file(defaultIcon, target / "assets" / "icon.png",
+                      fs::copy_options::overwrite_existing, copyError);
+    }
+
+    std::cout << "[MuonicJS] Proyecto creado en " << target.string() << std::endl;
+    std::cout << "Siguiente paso:" << std::endl;
+    if (target == fs::current_path()) {
+        std::cout << "  muonic ." << std::endl;
+    } else {
+        std::cout << "  cd " << target << " && muonic ." << std::endl;
+    }
+    return true;
+}
+
+inline std::vector<std::string> LoadIgnorePatterns(const fs::path& projectDir) {
+    std::vector<std::string> patterns;
+    const std::string content = ReadFile(projectDir / ".muonicignore");
+    std::istringstream stream(content);
+    std::string line;
+    while (std::getline(stream, line)) {
+        while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+            line.erase(line.begin());
+        }
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\r')) {
+            line.pop_back();
+        }
+        if (line.empty() || line[0] == '#') continue;
+        patterns.push_back(line);
+    }
+    return patterns;
+}
+
+inline bool IsIgnored(const fs::path& relative, bool isDirectory,
+                      const std::vector<std::string>& patterns) {
+    const std::string path = relative.generic_string();
+    if (path == "dist" || path.rfind("dist/", 0) == 0) return true;
+
+    for (const std::string& pattern : patterns) {
+        if (!pattern.empty() && pattern.back() == '/') {
+            const std::string dir = pattern.substr(0, pattern.size() - 1);
+            if (path == dir || path.rfind(dir + "/", 0) == 0) return true;
+            continue;
+        }
+        if (pattern.rfind("*.", 0) == 0) {
+            const std::string extension = pattern.substr(1);
+            if (path.size() >= extension.size() &&
+                path.compare(path.size() - extension.size(),
+                             extension.size(), extension) == 0) {
+                return true;
+            }
+            continue;
+        }
+        if (path == pattern) return true;
+        const std::string prefix = pattern + "/";
+        if (path.rfind(prefix, 0) == 0) return true;
+    }
+    return false;
+}
+
+inline void CopyTree(const fs::path& source, const fs::path& destination) {
+    if (!fs::exists(source)) return;
+    std::error_code ec;
+    fs::create_directories(destination, ec);
+    fs::copy(source, destination, fs::copy_options::recursive |
+                                  fs::copy_options::overwrite_existing, ec);
+}
+
+inline void CopyProject(const fs::path& source, const fs::path& destination,
+                        const std::vector<std::string>& patterns,
+                        const fs::path& relative = fs::path()) {
+    std::error_code ec;
+    for (fs::directory_iterator it(source, ec), end; it != end; it.increment(ec)) {
+        const fs::path entryRelative = relative / it->path().filename();
+        const bool directory = it->is_directory(ec);
+        if (IsIgnored(entryRelative, directory, patterns)) continue;
+
+        const fs::path target = destination / entryRelative;
+        if (directory) {
+            fs::create_directories(target, ec);
+            CopyProject(it->path(), destination, patterns, entryRelative);
+        } else {
+            fs::create_directories(target.parent_path(), ec);
+            fs::copy_file(it->path(), target,
+                          fs::copy_options::overwrite_existing, ec);
+        }
+    }
+}
+
+inline bool HandleBuild(int argc, char* argv[], const fs::path& exePath,
+                        const fs::path& repoRoot) {
+    if (argc < 2 || std::string(argv[1]) != "build") return false;
+
+    const fs::path project = fs::weakly_canonical(
+        argc > 2 ? fs::absolute(fs::path(argv[2])) : fs::current_path());
+
+    const std::string packageJson = ReadFile(project / "package.json");
+    const std::string muonicJson = ReadFile(project / "muonic.json");
+
+    std::string appName;
+    std::string icon = "assets/icon.png";
+    {
+        const std::regex nameRe(R"raw("name"\s*:\s*"([^"]+)")raw");
+        std::smatch match;
+        if (std::regex_search(packageJson, match, nameRe)) {
+            appName = match[1].str();
+        } else if (std::regex_search(muonicJson, match, nameRe)) {
+            appName = match[1].str();
+        }
+        if (std::regex_search(muonicJson, match,
+                              std::regex(R"raw("icon"\s*:\s*"([^"]+)")raw"))) {
+            icon = match[1].str();
+        }
+    }
+    appName = Sanitize(appName);
+
+    const fs::path output = project / "dist" / appName;
+    std::error_code ec;
+    fs::remove_all(output, ec);
+    fs::create_directories(output, ec);
+
+    // Binario renombrado.
+    const fs::path packagedBinary = output / appName;
+    fs::copy_file(exePath, packagedBinary,
+                  fs::copy_options::overwrite_existing, ec);
+    fs::permissions(packagedBinary, fs::perms::owner_all |
+                                    fs::perms::group_read |
+                                    fs::perms::group_exec |
+                                    fs::perms::others_read |
+                                    fs::perms::others_exec, ec);
+
+    // Runtime.
+    CopyTree(repoRoot / "vendor" / "gecko" / "bin",
+             output / "vendor" / "gecko" / "bin");
+    CopyTree(repoRoot / "app", output / "app");
+    CopyTree(repoRoot / "packages", output / "packages");
+
+    // Código del usuario.
+    fs::create_directories(output / "resources" / "app", ec);
+    CopyProject(project, output / "resources" / "app",
+                LoadIgnorePatterns(project));
+
+    // Icono propio.
+    const fs::path projectIcon = project / icon;
+    if (fs::exists(projectIcon)) {
+        const fs::path iconsDir = output / "app" / "chrome" / "icons" / "default";
+        fs::create_directories(iconsDir, ec);
+        fs::copy_file(projectIcon, iconsDir / "muonic-window.png",
+                      fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(projectIcon, iconsDir / "default.png",
+                      fs::copy_options::overwrite_existing, ec);
+    }
+
+    std::cout << "[MuonicJS] Build listo: " << (output / appName).string() << std::endl;
+    return true;
+}
+
+}  // namespace muonic_cli

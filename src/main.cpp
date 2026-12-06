@@ -17,6 +17,7 @@
 #include <thread>
 #include <chrono>
 
+#include "cli.hpp"
 #include "ipc.hpp"
 
 namespace fs = std::filesystem;
@@ -163,13 +164,28 @@ int main(int argc, char* argv[]) {
     char* lastSlash = strrchr(exePath, '/');
     if (lastSlash) *lastSlash = '\0';
 
+    const fs::path repoRoot = fs::weakly_canonical(fs::path(exePath) / "..");
+    const fs::path shellAppDir = repoRoot / "app";
+
+    if (muonic_cli::HandleInit(argc, argv, shellAppDir)) return 0;
+    if (muonic_cli::HandleBuild(argc, argv, fs::path(exePath) / "muonic", repoRoot)) return 0;
+
     AppConfig cfg;
     std::string appDir = "";
     std::string entryFile = "";
     fs::path projectRoot;
 
+    fs::path requestedPath;
     if (argc > 1) {
-        fs::path projectPath(argv[1]);
+        requestedPath = fs::path(argv[1]);
+    } else {
+        // App empaquetada: doble clic en dist/<AppName>/<AppName>.
+        const fs::path packaged = fs::path(exePath) / "resources" / "app";
+        if (fs::exists(packaged)) requestedPath = packaged;
+    }
+
+    if (!requestedPath.empty()) {
+        fs::path projectPath = requestedPath;
         if (!fs::exists(projectPath)) {
             std::cerr << "Error: Path " << projectPath << " does not exist." << std::endl;
             return 1;
@@ -366,7 +382,7 @@ int main(int argc, char* argv[]) {
     pid_t nodePid = -1;
     if (nodeMode) {
         const fs::path packagesDir = fs::weakly_canonical(
-            fs::path(exePath) / ".." / "packages");
+            fs::path(exePath) / "packages");
         std::string nodePath = packagesDir.string();
         if (const char* existing = getenv("NODE_PATH")) {
             nodePath += ":" + std::string(existing);
@@ -411,8 +427,10 @@ int main(int argc, char* argv[]) {
         cfg.height = window.height;
         cfg.frame = window.frame;
         cfg.icon = window.icon;
-        entryFile = window.entry;
+        entryFile = window.entry.empty() ? "index.html" : window.entry;
 
+        setenv("MUONIC_APP_DIR", appDir.c_str(), 1);
+        setenv("MUONIC_ENTRY_FILE", entryFile.c_str(), 1);
         setenv("MUONIC_WIN_TITLE", cfg.name.c_str(), 1);
         setenv("MUONIC_WIN_WIDTH", std::to_string(cfg.width).c_str(), 1);
         setenv("MUONIC_WIN_HEIGHT", std::to_string(cfg.height).c_str(), 1);
@@ -428,7 +446,6 @@ int main(int argc, char* argv[]) {
     }
 
     const char* profile = "/tmp/muonic-profile";
-    const fs::path shellAppDir = fs::path(appIni).parent_path();
     const fs::path iconPath = ResolveIcon(cfg.icon, appDir, shellAppDir);
     setenv("MUONIC_WIN_ICON", iconPath.string().c_str(), 1);
     WriteDesktopFile(iconPath, fullBinPath);

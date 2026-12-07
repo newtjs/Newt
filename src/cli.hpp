@@ -17,6 +17,99 @@ namespace fs = std::filesystem;
 
 namespace muonic_cli {
 
+inline std::string ReadFile(const fs::path& path);
+
+struct PackageInfo {
+    std::string name;
+    std::string version;
+    std::string muonic;  // texto del objeto "muonic" dentro de package.json
+};
+
+/* Extrae un objeto JSON anidado por su clave, respetando comillas. */
+inline std::string ExtractObject(const std::string& json, const std::string& key) {
+    const std::string needle = "\"" + key + "\"";
+    const size_t keyPos = json.find(needle);
+    if (keyPos == std::string::npos) return "";
+    const size_t colon = json.find(':', keyPos + needle.size());
+    if (colon == std::string::npos) return "";
+    const size_t start = json.find('{', colon + 1);
+    if (start == std::string::npos) return "";
+
+    int depth = 0;
+    bool inString = false;
+    bool escaped = false;
+    for (size_t i = start; i < json.size(); ++i) {
+        const char c = json[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (c == '\\') escaped = true;
+            else if (c == '"') inString = false;
+            continue;
+        }
+        if (c == '"') inString = true;
+        else if (c == '{') ++depth;
+        else if (c == '}') {
+            if (--depth == 0) return json.substr(start, i - start + 1);
+        }
+    }
+    return "";
+}
+
+inline std::string JsonString(const std::string& json, const std::string& key,
+                              const std::string& fallback = "") {
+    try {
+        const std::regex re("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+        std::smatch match;
+        if (std::regex_search(json, match, re)) return match[1].str();
+    } catch (...) {}
+    return fallback;
+}
+
+inline int JsonInt(const std::string& json, const std::string& key, int fallback = 0) {
+    try {
+        const std::regex re("\"" + key + "\"\\s*:\\s*(-?\\d+)");
+        std::smatch match;
+        if (std::regex_search(json, match, re)) return std::stoi(match[1].str());
+    } catch (...) {}
+    return fallback;
+}
+
+inline bool JsonBool(const std::string& json, const std::string& key, bool fallback) {
+    try {
+        const std::regex re("\"" + key + "\"\\s*:\\s*(true|false)");
+        std::smatch match;
+        if (std::regex_search(json, match, re)) return match[1].str() == "true";
+    } catch (...) {}
+    return fallback;
+}
+
+/* El icono por defecto puede estar en cualquier ubicación dentro de
+ * chrome/icons/default (el usuario puede haber sustituido los PNG originales). */
+inline fs::path FindDefaultIcon(const fs::path& shellAppDir) {
+    const fs::path iconsDir = shellAppDir / "chrome" / "icons" / "default";
+    for (const char* name : {"muonic-window.png", "default.png"}) {
+        const fs::path candidate = iconsDir / name;
+        if (fs::exists(candidate)) return candidate;
+    }
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(iconsDir, ec), end;
+         it != end; it.increment(ec)) {
+        if (it->is_regular_file(ec) && it->path().extension() == ".png") {
+            return it->path();
+        }
+    }
+    return fs::path();
+}
+
+inline PackageInfo ReadPackageJson(const fs::path& path) {
+    PackageInfo info;
+    const std::string content = ReadFile(path);
+    info.name = JsonString(content, "name");
+    info.version = JsonString(content, "version");
+    info.muonic = ExtractObject(content, "muonic");
+    return info;
+}
+
 inline std::string Sanitize(const std::string& value) {
     std::string out;
     for (char c : value) {
@@ -67,16 +160,14 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
         "  \"main\": \"main.js\",\n"
         "  \"scripts\": {\n"
         "    \"start\": \"muonic .\"\n"
+        "  },\n"
+        "  \"muonic\": {\n"
+        "    \"width\": 1000,\n"
+        "    \"height\": 700,\n"
+        "    \"frame\": true,\n"
+        "    \"icon\": \"assets/icon.png\",\n"
+        "    \"entry\": \"src/index.html\"\n"
         "  }\n"
-        "}\n");
-
-    WriteFile(target / "muonic.json",
-        "{\n"
-        "  \"name\": \"" + name + "\",\n"
-        "  \"width\": 1000,\n"
-        "  \"height\": 700,\n"
-        "  \"frame\": true,\n"
-        "  \"icon\": \"assets/icon.png\"\n"
         "}\n");
 
     WriteFile(target / ".muonicignore",
@@ -154,9 +245,8 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
         "  color: #facc15; text-align: left;\n"
         "}\n");
 
-    const fs::path defaultIcon =
-        shellAppDir / "chrome" / "icons" / "default" / "muonic-window.png";
-    if (fs::exists(defaultIcon)) {
+    const fs::path defaultIcon = FindDefaultIcon(shellAppDir);
+    if (!defaultIcon.empty()) {
         std::error_code copyError;
         fs::copy_file(defaultIcon, target / "assets" / "icon.png",
                       fs::copy_options::overwrite_existing, copyError);
@@ -253,24 +343,15 @@ inline bool HandleBuild(int argc, char* argv[], const fs::path& exePath,
     const fs::path project = fs::weakly_canonical(
         argc > 2 ? fs::absolute(fs::path(argv[2])) : fs::current_path());
 
-    const std::string packageJson = ReadFile(project / "package.json");
+    const PackageInfo package = ReadPackageJson(project / "package.json");
     const std::string muonicJson = ReadFile(project / "muonic.json");
 
-    std::string appName;
-    std::string icon = "assets/icon.png";
-    {
-        const std::regex nameRe(R"raw("name"\s*:\s*"([^"]+)")raw");
-        std::smatch match;
-        if (std::regex_search(packageJson, match, nameRe)) {
-            appName = match[1].str();
-        } else if (std::regex_search(muonicJson, match, nameRe)) {
-            appName = match[1].str();
-        }
-        if (std::regex_search(muonicJson, match,
-                              std::regex(R"raw("icon"\s*:\s*"([^"]+)")raw"))) {
-            icon = match[1].str();
-        }
-    }
+    std::string appName = package.name;
+    if (appName.empty()) appName = JsonString(muonicJson, "name");
+    if (appName.empty()) appName = project.filename().string();
+
+    std::string icon = JsonString(package.muonic, "icon");
+    if (icon.empty()) icon = JsonString(muonicJson, "icon", "assets/icon.png");
     appName = Sanitize(appName);
 
     const fs::path output = project / "dist" / appName;

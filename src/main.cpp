@@ -24,6 +24,7 @@ namespace fs = std::filesystem;
 
 struct AppConfig {
     std::string name = "Muonic.js";
+    std::string version = "0.1.0";
     int width = 1024;
     int height = 768;
     bool frame = true;
@@ -45,6 +46,38 @@ static AppConfig ParseMuonicJson(const fs::path& jsonPath) {
     if (std::regex_search(content, match, std::regex(R"raw("height"\s*:\s*(\d+))raw"))) cfg.height = std::stoi(match[1].str());
     if (std::regex_search(content, match, std::regex(R"raw("frame"\s*:\s*(true|false))raw"))) cfg.frame = (match[1].str() == "true");
     if (std::regex_search(content, match, std::regex(R"raw("icon"\s*:\s*"([^"]+)")raw"))) cfg.icon = match[1].str();
+    return cfg;
+}
+
+/* package.json manda; muonic.json suelto queda solo como fallback. */
+static AppConfig LoadConfig(const fs::path& projectRoot) {
+    AppConfig cfg;
+    const fs::path legacy = projectRoot / "muonic.json";
+    if (fs::exists(legacy)) cfg = ParseMuonicJson(legacy);
+
+    const muonic_cli::PackageInfo package =
+        muonic_cli::ReadPackageJson(projectRoot / "package.json");
+
+    if (!package.name.empty()) cfg.name = package.name;
+    if (!package.version.empty()) cfg.version = package.version;
+
+    if (!package.muonic.empty()) {
+        // Sin "title" (o vacío) se usa el "name" de la raíz del package.json.
+        const std::string title = muonic_cli::JsonString(package.muonic, "title");
+        if (!title.empty()) cfg.name = title;
+
+        const std::string entry = muonic_cli::JsonString(package.muonic, "entry");
+        if (!entry.empty()) cfg.entry = entry;
+
+        const std::string icon = muonic_cli::JsonString(package.muonic, "icon");
+        if (!icon.empty()) cfg.icon = icon;
+
+        const int width = muonic_cli::JsonInt(package.muonic, "width");
+        if (width > 0) cfg.width = width;
+        const int height = muonic_cli::JsonInt(package.muonic, "height");
+        if (height > 0) cfg.height = height;
+        cfg.frame = muonic_cli::JsonBool(package.muonic, "frame", cfg.frame);
+    }
     return cfg;
 }
 
@@ -125,8 +158,11 @@ static fs::path ResolveIcon(const std::string& icon,
         const fs::path candidate = fs::path(appDir) / icon;
         if (fs::exists(candidate)) return fs::weakly_canonical(candidate);
     }
-    return fs::weakly_canonical(shellAppDir / "chrome" / "icons" / "default" /
-                                "muonic-window.png");
+    const fs::path defaultIcon = muonic_cli::FindDefaultIcon(shellAppDir);
+    return defaultIcon.empty()
+        ? fs::weakly_canonical(shellAppDir / "chrome" / "icons" / "default" /
+                               "muonic-window.png")
+        : fs::weakly_canonical(defaultIcon);
 }
 
 static void WriteDesktopFile(const fs::path& iconPath, const std::string& executable) {
@@ -192,8 +228,7 @@ int main(int argc, char* argv[]) {
         }
         if (fs::is_directory(projectPath)) {
             projectRoot = fs::weakly_canonical(projectPath);
-            const fs::path jsonPath = projectRoot / "muonic.json";
-            if (fs::exists(jsonPath)) cfg = ParseMuonicJson(jsonPath);
+            cfg = LoadConfig(projectRoot);
             appDir = projectRoot.string();
             entryFile = cfg.entry;
         } else {
@@ -218,6 +253,7 @@ int main(int argc, char* argv[]) {
     setenv("MUONIC_APP_DIR", appDir.c_str(), 1);
     setenv("MUONIC_ENTRY_FILE", entryFile.c_str(), 1);
     setenv("MUONIC_WIN_TITLE", cfg.name.c_str(), 1);
+    setenv("MUONIC_APP_VERSION", cfg.version.c_str(), 1);
     setenv("MUONIC_WIN_WIDTH", std::to_string(cfg.width).c_str(), 1);
     setenv("MUONIC_WIN_HEIGHT", std::to_string(cfg.height).c_str(), 1);
     setenv("MUONIC_WIN_FRAME", cfg.frame ? "true" : "false", 1);

@@ -1,8 +1,11 @@
 #pragma once
 
-// Servidor IPC sobre Unix Domain Socket, protocolo por línea en JSON.
-// Atiende al renderer Gecko y, opcionalmente, a un worker Node.js al que
-// reenvía los canales que no están registrados en C++.
+
+
+
+
+
+
 
 #include <poll.h>
 #include <sys/socket.h>
@@ -30,7 +33,7 @@ public:
     using Handler = std::function<std::string(const std::string&)>;
 
     struct WindowConfig {
-        std::string title = "Muonic.js";
+        std::string title = "Newt.js";
         std::string entry = "index.html";
         std::string url;
         std::string preload;
@@ -58,7 +61,7 @@ public:
         handlers_[channel] = std::move(handler);
     }
 
-    /* Habilita el segundo socket al que se conecta el proceso Node.js. */
+    
     void enableWorker() { workerEnabled_ = true; }
 
     void start() {
@@ -87,8 +90,7 @@ public:
         ::unlink(workerPath().c_str());
     }
 
-    /* data puede ser un array JSON cuando el canal recibe varios parámetros,
-     * p.ej. fs:writeText -> ["ruta", "contenido"]. */
+    
     static std::vector<std::string> decodeStringArray(const std::string& s) {
         std::vector<std::string> out;
         size_t i = 0;
@@ -109,8 +111,7 @@ public:
         return {};
     }
 
-    /* Objeto JSON plano -> mapa de strings (números y booleanos también se
-     * convierten a texto) para la configuración de BrowserWindow. */
+    
     static std::map<std::string, std::string> decodeObject(const std::string& s) {
         std::map<std::string, std::string> out;
         size_t i = 0;
@@ -304,8 +305,10 @@ private:
             if (buffer.size() > kMaxMessage) {
                 sendAll(fd, makeResponse(0, false, "IPC message too large (max 16 MB)"));
                 ::shutdown(fd, SHUT_WR);
-                // Drenamos el resto del mensaje para que el cliente pueda leer
-                // el error antes de que se cierre la conexión.
+                
+
+                
+
                 char drain[4096];
                 while (running_.load() && ::recv(fd, drain, sizeof(drain), 0) > 0) {}
                 return;
@@ -361,13 +364,14 @@ private:
             }
         }
 
-        // El worker se desconectó: fallamos sus peticiones pendientes.
+        
+
         workerClientFd_ = -1;
         std::lock_guard<std::mutex> lock(pendingMutex_);
         for (const auto& entry : pendingWorker_) {
             sendAll(entry.second.clientFd,
                     makeResponse(entry.second.originalId, false,
-                                 "Node worker desconectado"));
+                                 "Node worker disconnected"));
         }
         pendingWorker_.clear();
     }
@@ -382,7 +386,7 @@ private:
         }
     }
 
-    /* Devuelve la respuesta, o cadena vacía si se reenvía al worker Node. */
+    
     std::string process(int clientFd, const std::string& line) {
         long id = 0;
         std::string channel;
@@ -416,13 +420,14 @@ private:
                 pendingWorker_[token] = { clientFd, id };
             }
             sendAll(worker, withId(line, token) + "\n");
-            return "";  // la respuesta la enviará handleWorker
+            return "";  
+
         }
 
         return makeResponse(id, false, "unknown channel: " + channel);
     }
 
-    /* Reemplaza el campo "id" de un mensaje JSON por otro valor. */
+    
     static std::string withId(const std::string& json, long id) {
         const size_t key = json.find("\"id\":");
         if (key == std::string::npos) return json;
@@ -583,7 +588,8 @@ private:
         long originalId;
     };
 
-    // token interno -> cliente Gecko + id original de su petición
+    
+
     std::unordered_map<long, PendingWorker> pendingWorker_;
     std::mutex pendingMutex_;
     long nextWorkerToken_ = 1;

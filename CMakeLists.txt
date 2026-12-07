@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muonic VERSION 0.1.0 LANGUAGES CXX)
+project(newt VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,8 +13,8 @@ endif()
 
 find_package(Threads REQUIRED)
 
-add_executable(muonic
+add_executable(newt
     src/main.cpp
 )
 
-target_link_libraries(muonic PRIVATE Threads::Threads)
+target_link_libraries(newt PRIVATE Threads::Threads)

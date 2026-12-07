@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Muonic.js</title>
+  <title>Newt.js</title>
   <style>
     :root {
       --bg: #1C1815;
@@ -158,9 +158,8 @@
 </head>
 <body>
 
-  <!-- 1. Barra superior de versiones -->
   <div class="version-bar">
-    <span>Muonic <strong id="v-muonic">v0.1.0</strong></span>
+    <span>Newt <strong id="v-newt">v0.1.0</strong></span>
     <span class="sep">|</span>
     <span>Gecko <strong id="v-gecko">v161.0</strong></span>
     <span class="sep">|</span>
@@ -169,7 +168,6 @@
     <span>OS <strong id="v-os">Linux x64</strong></span>
   </div>
 
-    <!-- 2. Hero central con Logo SVG relleno (3 círculos sólidos conectados en triángulo invertido) -->
   <div class="hero">
     <svg class="bg-icon" style="top: 22px; left: 12%;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline>
@@ -187,38 +185,18 @@
       <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline>
     </svg>
 
-    <!-- LOGO OFICIAL MUONIC.JS (3 círculos sólidos en triángulo invertido) -->
-    <svg class="main-logo" viewBox="0 0 200 200" xmlns="http://w3.org">
-      <!-- Conexiones curvas redondeadas -->
-      <path d="M 54 66 Q 100 44 146 66"
-            fill="none" stroke="#F4F1EE" stroke-width="11" stroke-linecap="round" />
-      <path d="M 54 66 Q 62 118 100 154"
-            fill="none" stroke="#F4F1EE" stroke-width="11" stroke-linecap="round" />
-      <path d="M 146 66 Q 138 118 100 154"
-            fill="none" stroke="#F4F1EE" stroke-width="11" stroke-linecap="round" />
-
-      <!-- Nodo Superior Izquierdo (Relleno sólido) -->
-      <circle cx="54" cy="66" r="22" fill="#F4F1EE" />
-
-      <!-- Nodo Superior Derecho (Relleno sólido) -->
-      <circle cx="146" cy="66" r="22" fill="#F4F1EE" />
-
-      <!-- Nodo Inferior (Relleno sólido) -->
-      <circle cx="100" cy="154" r="22" fill="#F4F1EE" />
-    </svg>
+    <svg class="main-logo" xmlns="http://w3.org" viewBox="0 0 256 256" width="256" height="256" fill="none"><path fill="#1c1815" d="M0 0h256v256H0z"/><circle cx="128" cy="128" r="88" stroke="#f4f1ee" stroke-width="9" stroke-opacity=".22"/><path d="M128 40a88 88 0 1 1-76.2 132" stroke="#f4f1ee" stroke-width="11" stroke-linecap="round"/><path d="M128 73c30.4 0 55 24.6 55 55s-24.6 55-55 55c-18.5 0-34.9-9.1-44.8-23.1" stroke="#f4f1ee" stroke-width="11" stroke-linecap="round"/><circle cx="128" cy="128" r="19" fill="#f4f1ee"/><circle cx="79.5" cy="91.5" r="8.5" fill="#f4f1ee"/></svg>
   </div>
 
-  <!-- 3. Bloque de comando dinámico -->
   <div class="cli-section">
     <p class="cli-label">To run a local app, execute the following command in your terminal:</p>
     <div class="cli-box">
-      <span class="prompt">$</span><span id="cli-bin">muonic</span> <span class="arg">path-to-app</span>
+      <span class="prompt">$</span><span id="cli-bin">newt</span> <span class="arg">path-to-app</span>
     </div>
   </div>
 
-  <!-- 4. Accesos rápidos inferiores -->
   <div class="actions">
-    <a class="action-item" href="https://github.com/MuonicJS/Muonic" target="_blank">
+    <a class="action-item" href="https://github.com/newtjs/Newt" target="_blank">
       <div class="action-circle">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path>
@@ -227,7 +205,7 @@
       <span>Repository</span>
     </a>
 
-    <a class="action-item" href="https://github.com/MuonicJS/muonic-gecko" target="_blank">
+    <a class="action-item" href="https://github.com/newtjs/Newt-Runtime" target="_blank">
       <div class="action-circle">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect>
@@ -267,6 +245,6 @@
     </a>
   </div>
 
-  <script src="chrome://muonic/content/welcome.js"></script>
+  <script src="chrome://newt/content/welcome.js"></script>
 </body>
 </html>

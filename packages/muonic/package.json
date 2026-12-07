@@ -1,7 +1,0 @@
-{
-  "name": "muonic",
-  "version": "0.1.0",
-  "description": "Node.js runtime API for Muonic.js (Electron-style)",
-  "main": "index.js",
-  "license": "MIT"
-}

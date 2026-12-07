@@ -1,0 +1,8 @@
+{
+  "name": "newt-js",
+  "version": "0.1.0",
+  "main": "index.js",
+  "bin": {
+    "newt": "./bin/cli.js"
+  }
+}

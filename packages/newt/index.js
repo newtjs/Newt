@@ -1,6 +1,7 @@
 'use strict';
 
-// Runtime Node.js de Muonic.js: API estilo Electron sobre el IPC de C++.
+
+
 
 const net = require('node:net');
 const path = require('node:path');
@@ -10,9 +11,9 @@ const EventEmitter = require('node:events');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 
-const SOCKET = process.env.MUONIC_IPC_SOCKET || '';
-const WORKER_SOCKET = process.env.MUONIC_IPC_WORKER_SOCKET || '';
-const APP_DIR = process.env.MUONIC_APP_DIR || process.cwd();
+const SOCKET = process.env.NEWT_IPC_SOCKET || '';
+const WORKER_SOCKET = process.env.NEWT_IPC_WORKER_SOCKET || '';
+const APP_DIR = process.env.NEWT_APP_DIR || process.cwd();
 
 class IpcConnection {
   constructor(socketPath, { outgoing = true } = {}) {
@@ -32,7 +33,7 @@ class IpcConnection {
 
   _connect() {
     if (!this.socketPath) {
-      this._rejectReady(new Error('Muonic IPC socket no configurado'));
+      this._rejectReady(new Error('Newt IPC socket not configured'));
       return;
     }
     this.socket = net.createConnection(this.socketPath);
@@ -46,7 +47,7 @@ class IpcConnection {
     });
     this.socket.on('close', () => {
       this.connected = false;
-      this._rejectAll(new Error('Muonic IPC desconectado'));
+      this._rejectAll(new Error('Newt IPC disconnected'));
     });
     this.socket.on('data', (chunk) => this._onData(chunk));
   }
@@ -77,7 +78,7 @@ class IpcConnection {
         this.pending.delete(message.id);
         if (message.ok) entry.resolve(message.result);
         else entry.reject(Object.assign(new Error(message.error), {
-          code: 'MUONIC_IPC_ERROR'
+          code: 'NEWT_IPC_ERROR'
         }));
         continue;
       }
@@ -130,9 +131,7 @@ class IpcConnection {
 const mainConnection = new IpcConnection(SOCKET, { outgoing: true });
 const workerConnection = new IpcConnection(WORKER_SOCKET, { outgoing: false });
 
-/* ------------------------------------------------------------------ *
- * app
- * ------------------------------------------------------------------ */
+
 
 function readPackageJson() {
   try {
@@ -149,7 +148,7 @@ const app = {
   },
 
   quit() {
-    mainConnection.request('muonic:quit', '').catch(() => {});
+    mainConnection.request('newt:quit', '').catch(() => {});
     setTimeout(() => process.exit(0), 50);
   },
 
@@ -158,9 +157,9 @@ const app = {
       case 'home': return os.homedir();
       case 'temp': return os.tmpdir();
       case 'userData':
-        return path.join(os.homedir(), '.muonic', path.basename(APP_DIR));
+        return path.join(os.homedir(), '.newt', path.basename(APP_DIR));
       case 'appPath': return APP_DIR;
-      default: throw new Error(`getPath: nombre desconocido "${name}"`);
+      default: throw new Error(`getPath: unknown name "${name}"`);
     }
   },
 
@@ -173,9 +172,7 @@ const app = {
   }
 };
 
-/* ------------------------------------------------------------------ *
- * BrowserWindow
- * ------------------------------------------------------------------ */
+
 
 class BrowserWindow extends EventEmitter {
   constructor(options = {}) {
@@ -183,7 +180,7 @@ class BrowserWindow extends EventEmitter {
     this.options = options;
     if (options.preload) {
       loadPreload(path.resolve(APP_DIR, options.preload)).catch((error) => {
-        console.error('[muonic] preload error:', error);
+        console.error('[newt] preload error:', error);
       });
     }
   }
@@ -199,7 +196,7 @@ class BrowserWindow extends EventEmitter {
       preload: options.preload ? path.resolve(APP_DIR, options.preload) : '',
       ...extra
     };
-    return mainConnection.request('muonic:window', JSON.stringify(config));
+    return mainConnection.request('newt:window', JSON.stringify(config));
   }
 
   loadFile(relativePath) {
@@ -219,14 +216,12 @@ class BrowserWindow extends EventEmitter {
   close() { return this._windowAction('close', ''); }
 
   _windowAction(action, value) {
-    return mainConnection.request('muonic:windowAction',
+    return mainConnection.request('newt:windowAction',
                                   JSON.stringify({ action, value }));
   }
 }
 
-/* ------------------------------------------------------------------ *
- * ipcMain
- * ------------------------------------------------------------------ */
+
 
 const ipcHandlers = new Map();
 
@@ -257,11 +252,7 @@ function stringifyResult(value) {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-/* ------------------------------------------------------------------ *
- * preload.js: se ejecuta con Node (require real), no en el sandbox de
- * Gecko. Las funciones expuestas se registran aquí y se invocan de vuelta
- * desde la página mediante muonic:preloadCall.
- * ------------------------------------------------------------------ */
+
 
 const preloadFunctions = new Map();
 const exposedApi = {};
@@ -286,7 +277,7 @@ function serializeApi(value) {
   if (typeof value === 'function') {
     const id = nextFunctionId++;
     preloadFunctions.set(id, value);
-    return { __muonicFn: id };
+    return { __newtFn: id };
   }
   if (Array.isArray(value)) return value.map(serializeApi);
   if (value && typeof value === 'object') {
@@ -326,17 +317,17 @@ async function loadPreload(preloadPath) {
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: preloadPath });
 
-  await mainConnection.request('muonic:expose', JSON.stringify(exposedApi));
+  await mainConnection.request('newt:expose', JSON.stringify(exposedApi));
 }
 
 workerConnection.onRequest = async function (message) {
   const { id, channel, data } = message;
   try {
-    if (channel === 'muonic:preloadCall') {
+    if (channel === 'newt:preloadCall') {
       let call;
       try { call = JSON.parse(data || '[]'); } catch (e) { call = []; }
       const fn = preloadFunctions.get(Number(call[0]));
-      if (!fn) throw new Error(`Función de preload desconocida: ${call[0]}`);
+      if (!fn) throw new Error(`Unknown preload function: ${call[0]}`);
       let args = [];
       try { args = JSON.parse(call[1] || '[]'); } catch (e) { args = []; }
       const result = await fn(...args);
@@ -344,7 +335,7 @@ workerConnection.onRequest = async function (message) {
     }
 
     const handler = ipcHandlers.get(channel);
-    if (!handler) throw new Error(`No hay handler ipcMain para "${channel}"`);
+    if (!handler) throw new Error(`No ipcMain handler for "${channel}"`);
     const event = { sender: null, reply: (channelName, value) => {
       mainConnection.request(channelName, stringifyResult(value)).catch(() => {});
     } };

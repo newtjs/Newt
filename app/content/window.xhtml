@@ -1,20 +1,19 @@
 <?xml version="1.0"?>
 <?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
 <?csp default-src chrome: resource: file:; script-src chrome:; style-src chrome: resource: file:; img-src chrome: resource: file: data:; connect-src chrome: resource: file:; ?>
-<window id="muonic-window"
-        title="Muonic.js"
-        windowtype="muonic:main"
-        windowclass="muonicjs"
+<window id="newt-window"
+        title="Newt.js"
+        windowtype="newt:main"
+        windowclass="newtjs"
         width="1024"
         height="768"
         style="margin: 0; padding: 0; background: #1c1815;"
         xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul">
 
-  <script type="application/javascript" src="chrome://muonic/content/window.js" />
+  <script type="application/javascript" src="chrome://newt/content/window.js" />
 
   <vbox id="root" flex="1" style="margin: 0; padding: 0;">
-    <!-- <browser> en lugar de <iframe>: contenido con su propio proceso y
-         principal, sin heredar el CSP del documento chrome://. -->
+    
     <browser id="webview"
              type="content"
              primary="true"

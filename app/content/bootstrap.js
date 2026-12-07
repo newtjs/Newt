@@ -1,11 +1,4 @@
-/* Muonic.js — arranque sin decoraciones.
- *
- * Gecko crea la ventana inicial desde toolkit.defaultChromeURI antes de que
- * cualquier script pueda decidir el estilo de bordes. Cuando muonic.json
- * declara "frame": false, src/main.cpp apunta ese pref a bootstrap.xhtml y
- * este script abre la ventana real con titlebar=no; la ventana bootstrap es
- * invisible (1x1, hidechrome) y se cierra de inmediato.
- */
+
 
 (function () {
   "use strict";
@@ -23,18 +16,18 @@
 
   window.addEventListener("load", function () {
     try {
-      const width = parseInt(env("MUONIC_WIN_WIDTH", "1024"), 10);
-      const height = parseInt(env("MUONIC_WIN_HEIGHT", "768"), 10);
+      const width = parseInt(env("NEWT_WIN_WIDTH", "1024"), 10);
+      const height = parseInt(env("NEWT_WIN_HEIGHT", "768"), 10);
       const features = "chrome,titlebar=no,width=" +
                        (width > 0 ? width : 1024) +
                        ",height=" + (height > 0 ? height : 768);
 
-      dump("[MuonicJS] Abriendo ventana sin bordes: " + features + "\n");
-      window.openDialog("chrome://muonic/content/window.xhtml",
-                        "muonic:main", features);
+      dump("[NewtJS] Opening frameless window: " + features + "\n");
+      window.openDialog("chrome://newt/content/window.xhtml",
+                        "newt:main", features);
       window.close();
     } catch (e) {
-      dump("[MuonicJS FATAL ERROR] bootstrap: " + e + "\n");
+      dump("[NewtJS FATAL ERROR] bootstrap: " + e + "\n");
     }
   });
 })();

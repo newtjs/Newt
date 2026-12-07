@@ -1,7 +1,9 @@
 #pragma once
 
-// Subcomandos de muonic: init y build. Se mantienen fuera de main.cpp para
-// que el arranque normal siga siendo simple.
+
+
+
+
 
 #include <filesystem>
 #include <cctype>
@@ -15,17 +17,18 @@
 
 namespace fs = std::filesystem;
 
-namespace muonic_cli {
+namespace newt_cli {
 
 inline std::string ReadFile(const fs::path& path);
 
 struct PackageInfo {
     std::string name;
     std::string version;
-    std::string muonic;  // texto del objeto "muonic" dentro de package.json
+    std::string newt;
+
 };
 
-/* Extrae un objeto JSON anidado por su clave, respetando comillas. */
+
 inline std::string ExtractObject(const std::string& json, const std::string& key) {
     const std::string needle = "\"" + key + "\"";
     const size_t keyPos = json.find(needle);
@@ -83,11 +86,10 @@ inline bool JsonBool(const std::string& json, const std::string& key, bool fallb
     return fallback;
 }
 
-/* El icono por defecto puede estar en cualquier ubicación dentro de
- * chrome/icons/default (el usuario puede haber sustituido los PNG originales). */
+
 inline fs::path FindDefaultIcon(const fs::path& shellAppDir) {
     const fs::path iconsDir = shellAppDir / "chrome" / "icons" / "default";
-    for (const char* name : {"muonic-window.png", "default.png"}) {
+    for (const char* name : {"newt-window.png", "default.png"}) {
         const fs::path candidate = iconsDir / name;
         if (fs::exists(candidate)) return candidate;
     }
@@ -106,7 +108,7 @@ inline PackageInfo ReadPackageJson(const fs::path& path) {
     const std::string content = ReadFile(path);
     info.name = JsonString(content, "name");
     info.version = JsonString(content, "version");
-    info.muonic = ExtractObject(content, "muonic");
+    info.newt = ExtractObject(content, "newt");
     return info;
 }
 
@@ -120,7 +122,7 @@ inline std::string Sanitize(const std::string& value) {
     std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
         return std::tolower(c);
     });
-    return out.empty() ? "muonic-app" : out;
+    return out.empty() ? "newt-app" : out;
 }
 
 inline void WriteFile(const fs::path& path, const std::string& contents,
@@ -147,7 +149,7 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
         ? fs::absolute(fs::path(argv[2]))
         : fs::current_path();
     const std::string folderName = target.filename().string();
-    const std::string name = folderName.empty() ? "muonic-app" : folderName;
+    const std::string name = folderName.empty() ? "newt-app" : folderName;
 
     std::error_code ec;
     fs::create_directories(target / "assets", ec);
@@ -159,9 +161,9 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
         "  \"version\": \"0.1.0\",\n"
         "  \"main\": \"main.js\",\n"
         "  \"scripts\": {\n"
-        "    \"start\": \"muonic .\"\n"
+        "    \"start\": \"newt .\"\n"
         "  },\n"
-        "  \"muonic\": {\n"
+        "  \"newt\": {\n"
         "    \"width\": 1000,\n"
         "    \"height\": 700,\n"
         "    \"frame\": true,\n"
@@ -170,12 +172,12 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
         "  }\n"
         "}\n");
 
-    WriteFile(target / ".muonicignore",
+    WriteFile(target / ".newtignore",
         ".git/\ndist/\n*.log\n.DS_Store\n");
 
     WriteFile(target / "main.js",
         "'use strict';\n\n"
-        "const { app, BrowserWindow, ipcMain } = require('muonic');\n\n"
+        "const { app, BrowserWindow, ipcMain } = require('newt');\n\n"
         "app.whenReady().then(() => {\n"
         "  ipcMain.handle('app:info', () => ({\n"
         "    name: app.getName(),\n"
@@ -195,7 +197,7 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
 
     WriteFile(target / "preload.js",
         "'use strict';\n\n"
-        "const { contextBridge, ipcRenderer } = require('muonic');\n\n"
+        "const { contextBridge, ipcRenderer } = require('newt');\n\n"
         "contextBridge.exposeInMainWorld('api', {\n"
         "  getInfo: () => ipcRenderer.invoke('app:info'),\n"
         "  platform: process.platform\n"
@@ -213,8 +215,8 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
         "<body>\n"
         "  <main>\n"
         "    <h1>" + name + "</h1>\n"
-        "    <p>Tu aplicación Muonic.js está lista.</p>\n"
-        "    <pre id=\"info\">Cargando información…</pre>\n"
+        "    <p>Your Newt.js app is ready.</p>\n"
+        "    <pre id=\"info\">Loading information…</pre>\n"
         "  </main>\n"
         "  <script>\n"
         "    async function init() {\n"
@@ -252,19 +254,19 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
                       fs::copy_options::overwrite_existing, copyError);
     }
 
-    std::cout << "[MuonicJS] Proyecto creado en " << target.string() << std::endl;
-    std::cout << "Siguiente paso:" << std::endl;
+    std::cout << "[NewtJS] Project created at " << target.string() << std::endl;
+    std::cout << "Next step:" << std::endl;
     if (target == fs::current_path()) {
-        std::cout << "  muonic ." << std::endl;
+        std::cout << "  newt ." << std::endl;
     } else {
-        std::cout << "  cd " << target << " && muonic ." << std::endl;
+        std::cout << "  cd " << target << " && newt ." << std::endl;
     }
     return true;
 }
 
 inline std::vector<std::string> LoadIgnorePatterns(const fs::path& projectDir) {
     std::vector<std::string> patterns;
-    const std::string content = ReadFile(projectDir / ".muonicignore");
+    const std::string content = ReadFile(projectDir / ".newtignore");
     std::istringstream stream(content);
     std::string line;
     while (std::getline(stream, line)) {
@@ -344,14 +346,17 @@ inline bool HandleBuild(int argc, char* argv[], const fs::path& exePath,
         argc > 2 ? fs::absolute(fs::path(argv[2])) : fs::current_path());
 
     const PackageInfo package = ReadPackageJson(project / "package.json");
-    const std::string muonicJson = ReadFile(project / "muonic.json");
+    const std::string legacyMuonic = ReadFile(project / "muonic.json");
+    const std::string newtJson = ReadFile(project / "newt.json");
 
     std::string appName = package.name;
-    if (appName.empty()) appName = JsonString(muonicJson, "name");
+    if (appName.empty()) appName = JsonString(newtJson, "name");
+    if (appName.empty()) appName = JsonString(legacyMuonic, "name");
     if (appName.empty()) appName = project.filename().string();
 
-    std::string icon = JsonString(package.muonic, "icon");
-    if (icon.empty()) icon = JsonString(muonicJson, "icon", "assets/icon.png");
+    std::string icon = JsonString(package.newt, "icon");
+    if (icon.empty()) icon = JsonString(newtJson, "icon");
+    if (icon.empty()) icon = JsonString(legacyMuonic, "icon", "assets/icon.png");
     appName = Sanitize(appName);
 
     const fs::path output = project / "dist" / appName;
@@ -359,7 +364,8 @@ inline bool HandleBuild(int argc, char* argv[], const fs::path& exePath,
     fs::remove_all(output, ec);
     fs::create_directories(output, ec);
 
-    // Binario renombrado.
+    
+
     const fs::path packagedBinary = output / appName;
     fs::copy_file(exePath, packagedBinary,
                   fs::copy_options::overwrite_existing, ec);
@@ -369,30 +375,34 @@ inline bool HandleBuild(int argc, char* argv[], const fs::path& exePath,
                                     fs::perms::others_read |
                                     fs::perms::others_exec, ec);
 
-    // Runtime.
+    
+
     CopyTree(repoRoot / "vendor" / "gecko" / "bin",
              output / "vendor" / "gecko" / "bin");
     CopyTree(repoRoot / "app", output / "app");
     CopyTree(repoRoot / "packages", output / "packages");
 
-    // Código del usuario.
+    
+
     fs::create_directories(output / "resources" / "app", ec);
     CopyProject(project, output / "resources" / "app",
                 LoadIgnorePatterns(project));
 
-    // Icono propio.
+    
+
     const fs::path projectIcon = project / icon;
     if (fs::exists(projectIcon)) {
         const fs::path iconsDir = output / "app" / "chrome" / "icons" / "default";
         fs::create_directories(iconsDir, ec);
-        fs::copy_file(projectIcon, iconsDir / "muonic-window.png",
+        fs::copy_file(projectIcon, iconsDir / "newt-window.png",
                       fs::copy_options::overwrite_existing, ec);
         fs::copy_file(projectIcon, iconsDir / "default.png",
                       fs::copy_options::overwrite_existing, ec);
     }
 
-    std::cout << "[MuonicJS] Build listo: " << (output / appName).string() << std::endl;
+    std::cout << "[NewtJS] Build ready: " << (output / appName).string() << std::endl;
     return true;
 }
 
-}  // namespace muonic_cli
+}  
+

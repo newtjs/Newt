@@ -1,8 +1,4 @@
-/* Muonic.js — shell window bootstrap + puente IPC.
- *
- * Se carga como script externo desde el documento chrome:// porque Gecko 161
- * bloquea el JavaScript en línea en documentos privilegiados (CSP).
- */
+
 
 (function () {
   "use strict";
@@ -12,7 +8,7 @@
   const Cu = Components.utils;
 
   function log(message) {
-    dump("[MuonicJS] " + message + "\n");
+    dump("[NewtJS] " + message + "\n");
   }
 
   function getEnv(name, fallback) {
@@ -28,23 +24,20 @@
     }
   }
 
-  /* Aplica título, tamaño y bordes leídos de muonic.json (exportados por
-   * src/main.cpp). Se ejecuta tanto al parsear el documento como en "load":
-   * la primera pasada intenta influir en la creación nativa de la ventana y
-   * la segunda cubre ventanas ya creadas. */
+  
   function applyWindowConfig() {
     const root = document.documentElement;
 
-    const title = getEnv("MUONIC_WIN_TITLE", "Muonic.js");
+    const title = getEnv("NEWT_WIN_TITLE", "Newt.js");
     root.setAttribute("title", title);
     try {
       window.title = title;
     } catch (e) {
-      /* Algunas versiones de Gecko no exponen window.title en XUL. */
+      
     }
 
-    const width = parseInt(getEnv("MUONIC_WIN_WIDTH", ""), 10);
-    const height = parseInt(getEnv("MUONIC_WIN_HEIGHT", ""), 10);
+    const width = parseInt(getEnv("NEWT_WIN_WIDTH", ""), 10);
+    const height = parseInt(getEnv("NEWT_WIN_HEIGHT", ""), 10);
     if (Number.isInteger(width) && width > 0 &&
         Number.isInteger(height) && height > 0) {
       root.setAttribute("width", String(width));
@@ -56,7 +49,7 @@
       }
     }
 
-    const frame = getEnv("MUONIC_WIN_FRAME", "true");
+    const frame = getEnv("NEWT_WIN_FRAME", "true");
     if (frame === "false" || frame === "0") {
       root.setAttribute("hidechrome", "true");
     } else {
@@ -64,14 +57,12 @@
     }
   }
 
-  /* Mapea el directorio de la app como resource://muonic-app/. La barra final
-   * es obligatoria: sin ella Gecko trata la sustitución como un archivo y
-   * concatena el nombre de entrada directamente al path. */
+  
   function getAppURL() {
-    const appDir = getEnv("MUONIC_APP_DIR", "");
+    const appDir = getEnv("NEWT_APP_DIR", "");
     if (!appDir) return null;
 
-    const entryFile = getEnv("MUONIC_ENTRY_FILE", "index.html") || "index.html";
+    const entryFile = getEnv("NEWT_ENTRY_FILE", "index.html") || "index.html";
 
     const ioService = Cc["@mozilla.org/network/io-service;1"]
                         .getService(Ci.nsIIOService);
@@ -84,15 +75,15 @@
 
     const resHandler = ioService.getProtocolHandler("resource")
                                 .QueryInterface(Ci.nsIResProtocolHandler);
-    resHandler.setSubstitution("muonic-app", baseURI);
+    resHandler.setSubstitution("newt-app", baseURI);
 
     const relative = entryFile.split("/").map(encodeURIComponent).join("/");
-    return "resource://muonic-app/" + relative;
+    return "resource://newt-app/" + relative;
   }
 
   function getWelcomeURL() {
-    let url = "chrome://muonic/content/welcome.html";
-    const binPath = getEnv("MUONIC_BIN_PATH", "");
+    let url = "chrome://newt/content/welcome.html";
+    const binPath = getEnv("NEWT_BIN_PATH", "");
     if (binPath) url += "?bin=" + encodeURIComponent(binPath);
     return url;
   }
@@ -100,21 +91,18 @@
   function loadContent() {
     const webview = document.getElementById("webview");
     if (!webview) {
-      dump("[MuonicJS FATAL ERROR] No se encontró #webview\n");
+      dump("[NewtJS FATAL ERROR] Could not find #webview\n");
       return;
     }
 
-    const externalURL = getEnv("MUONIC_LOAD_URL", "");
+    const externalURL = getEnv("NEWT_LOAD_URL", "");
     const appURL = getAppURL();
     const url = externalURL || appURL || getWelcomeURL();
-    log("Cargando " + (externalURL ? "URL: " : (appURL ? "app: " : "welcome: ")) + url);
+    log("Loading " + (externalURL ? "URL: " : (appURL ? "app: " : "welcome: ")) + url);
     webview.setAttribute("src", url);
   }
 
-  /* ------------------------------------------------------------------ *
-   * Puente IPC: cliente Unix Domain Socket en el proceso de chrome y
-   * window.muonic inyectado en la página (ipcRenderer.invoke style).
-   * ------------------------------------------------------------------ */
+  
 
   let ipcOutput = null;
   let ipcBuffer = "";
@@ -126,7 +114,7 @@
     try {
       response = JSON.parse(line);
     } catch (e) {
-      log("IPC respuesta no válida: " + line);
+      log("Invalid IPC response: " + line);
       return;
     }
 
@@ -142,9 +130,9 @@
   }
 
   function initIpc() {
-    const socketPath = getEnv("MUONIC_IPC_SOCKET", "");
+    const socketPath = getEnv("NEWT_IPC_SOCKET", "");
     if (!socketPath) {
-      log("IPC deshabilitado: MUONIC_IPC_SOCKET no definido");
+      log("IPC disabled: NEWT_IPC_SOCKET is not set");
       return;
     }
 
@@ -168,7 +156,7 @@
         onStartRequest: function () {},
         onStopRequest: function () {
           ipcOutput = null;
-          const error = new Error("IPC desconectado");
+          const error = new Error("IPC disconnected");
           for (const pending of pendingRequests.values()) pending.reject(error);
           pendingRequests.clear();
         },
@@ -191,19 +179,18 @@
       };
 
       pump.asyncRead(listener, null);
-      log("IPC conectado: " + socketPath);
+      log("IPC connected: " + socketPath);
     } catch (e) {
       ipcOutput = null;
       log("IPC init error: " + e);
     }
   }
 
-  /* Promesa en el ámbito privilegiado; el bridge y las APIs nativas la usan
-   * por igual. */
+  
   function sendIpcRequest(channel, data) {
     return new Promise(function (resolve, reject) {
       if (!ipcOutput) {
-        reject(new Error("IPC no conectado"));
+        reject(new Error("IPC not connected"));
         return;
       }
 
@@ -224,8 +211,7 @@
     });
   }
 
-  /* La promesa se crea en el ámbito de la página; los valores cruzan la
-   * barrera Xray con Cu.cloneInto. */
+  
   function invokeFromContent(scope) {
     return function (channel, data) {
       return new scope.Promise(function (resolve, reject) {
@@ -242,8 +228,7 @@
     };
   }
 
-  /* Igual que invoke, pero para canales con nombre fijo. mapper convierte los
-   * argumentos de la página en el campo `data` del protocolo. */
+  
   function exportNative(scope, target, name, channel, mapper) {
     Cu.exportFunction(function () {
       const args = Array.from(arguments);
@@ -262,17 +247,16 @@
     }, target, { defineAs: name });
   }
 
-  /* Modo contextIsolation: el objeto de la página se construye solo desde lo
-   * que el preload.js de Node expuso con contextBridge.exposeInMainWorld. */
+  
   function buildExposedValue(scope, descriptor) {
     if (descriptor && typeof descriptor === "object" &&
         !Array.isArray(descriptor) &&
-        typeof descriptor.__muonicFn === "number") {
-      const id = descriptor.__muonicFn;
+        typeof descriptor.__newtFn === "number") {
+      const id = descriptor.__newtFn;
       return Cu.exportFunction(function () {
         const args = Array.from(arguments);
         return new scope.Promise(function (resolve, reject) {
-          sendIpcRequest("muonic:preloadCall",
+          sendIpcRequest("newt:preloadCall",
                          JSON.stringify([id, JSON.stringify(args)])).then(
             function (result) {
               try {
@@ -318,18 +302,18 @@
     if (actionPollStarted) return;
     actionPollStarted = true;
     setInterval(function () {
-      sendIpcRequest("muonic:takeWindowAction", "").then(function (raw) {
+      sendIpcRequest("newt:takeWindowAction", "").then(function (raw) {
         if (!raw) return;
         let action;
         try { action = JSON.parse(raw); } catch (e) { return; }
         switch (action.action) {
           case "setTitle":
             document.documentElement.setAttribute("title", String(action.value));
-            try { window.title = String(action.value); } catch (e) { /* XUL */ }
+            try { window.title = String(action.value); } catch (e) {  }
             break;
-          case "minimize": try { window.minimize(); } catch (e) { /* XUL */ } break;
-          case "maximize": try { window.maximize(); } catch (e) { /* XUL */ } break;
-          case "close": try { window.close(); } catch (e) { /* XUL */ } break;
+          case "minimize": try { window.minimize(); } catch (e) {  } break;
+          case "maximize": try { window.maximize(); } catch (e) {  } break;
+          case "close": try { window.close(); } catch (e) {  } break;
           default: break;
         }
       }).catch(function () {});
@@ -339,7 +323,7 @@
   function injectPreloadBridge(scope) {
     let attempts = 0;
     function tryInject() {
-      sendIpcRequest("muonic:preloadState", "").then(function (state) {
+      sendIpcRequest("newt:preloadState", "").then(function (state) {
         if (!state && attempts++ < 150) {
           setTimeout(tryInject, 50);
           return;
@@ -354,7 +338,7 @@
                 writable: false
               });
             });
-            log("ContextBridge expuesto: " + Object.keys(exposed).join(","));
+            log("ContextBridge exposed: " + Object.keys(exposed).join(","));
           } catch (e) {
             log("ContextBridge error: " + e);
           }
@@ -373,16 +357,18 @@
     try {
       contentWindow = webview.contentWindow;
       if (!contentWindow || !contentWindow.document) return;
-      // wrappedJSObject es el objeto real de la página; definir properties
-      // sobre el Xray wrapper no las hace visibles desde el contenido.
+      
+
+      
+
       scope = contentWindow.wrappedJSObject || contentWindow;
-      if (scope.__muonicBridgeInjected) return;
-      scope.__muonicBridgeInjected = true;
+      if (scope.__newtBridgeInjected) return;
+      scope.__newtBridgeInjected = true;
     } catch (e) {
       return;
     }
 
-    if (getEnv("MUONIC_PRELOAD", "")) {
+    if (getEnv("NEWT_PRELOAD", "")) {
       injectPreloadBridge(scope);
       return;
     }
@@ -405,7 +391,7 @@
       Cu.exportFunction(function (title) {
         const value = String(title);
         document.documentElement.setAttribute("title", value);
-        try { window.title = value; } catch (e) { /* XUL sin window.title */ }
+        try { window.title = value; } catch (e) {  }
       }, windowApi, { defineAs: "setTitle" });
 
       Object.defineProperty(api, "window", {
@@ -438,10 +424,10 @@
         });
       }
 
-      scope.muonic = api;
+      scope.newt = api;
 
-      if (getEnv("MUONIC_NODE_MODE", "")) startActionPolling();
-      log("Puente inyectado en " + contentWindow.location.href);
+      if (getEnv("NEWT_NODE_MODE", "")) startActionPolling();
+      log("Bridge injected into " + contentWindow.location.href);
     } catch (e) {
       log("IPC inject error: " + e);
     }
@@ -449,8 +435,8 @@
 
   function attachBridge() {
     const webview = document.getElementById("webview");
-    if (!webview || webview.__muonicBridgeAttached) return;
-    webview.__muonicBridgeAttached = true;
+    if (!webview || webview.__newtBridgeAttached) return;
+    webview.__newtBridgeAttached = true;
 
     webview.addEventListener("DOMWindowCreated", function () {
       injectBridge(webview);
@@ -464,17 +450,16 @@
         injectBridge(webview);
       }
     } catch (e) {
-      /* todavía no hay documento de contenido */
+      
     }
   }
 
-  /* Primera pasada: antes de que el wrapper nativo termine de crear la
-   * ventana (importante para hidechrome y el tamaño inicial). */
+  
   try {
     applyWindowConfig();
     initIpc();
   } catch (e) {
-    dump("[MuonicJS FATAL ERROR] " + e + "\n");
+    dump("[NewtJS FATAL ERROR] " + e + "\n");
   }
 
   window.addEventListener("load", function () {
@@ -483,7 +468,7 @@
       attachBridge();
       loadContent();
     } catch (e) {
-      dump("[MuonicJS FATAL ERROR] " + e + "\n");
+      dump("[NewtJS FATAL ERROR] " + e + "\n");
     }
   });
 })();

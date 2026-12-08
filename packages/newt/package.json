@@ -1,8 +1,14 @@
 {
   "name": "newt-js",
   "version": "0.1.0",
+  "description": "Node.js runtime API for Newt.js",
   "main": "index.js",
+  "types": "index.d.ts",
   "bin": {
     "newt": "./bin/cli.js"
-  }
+  },
+  "scripts": {
+    "postinstall": "node ./scripts/postinstall.js"
+  },
+  "license": "MIT"
 }

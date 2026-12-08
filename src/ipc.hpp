@@ -232,6 +232,17 @@ public:
         quitRequested_ = true;
     }
 
+    void sendToWorker(const std::string& channel, const std::string& data) {
+        const int worker = workerClientFd_.load();
+        if (worker < 0) return;
+        std::string line = "{\"id\":0,\"channel\":\"";
+        line += escape(channel);
+        line += "\",\"data\":\"";
+        line += escape(data);
+        line += "\"}\n";
+        sendAll(worker, line);
+    }
+
 private:
     static std::string MakeSocketPath() {
         const char* runtimeDir = std::getenv("XDG_RUNTIME_DIR");

@@ -317,14 +317,24 @@
     if (Array.isArray(value)) {
       const array = Cu.cloneInto([], scope);
       value.forEach(function (item, index) {
-        array[index] = toContentValue(item, scope);
+        Object.defineProperty(array, String(index), {
+          value: toContentValue(item, scope),
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
       });
       return array;
     }
     if (value && typeof value === "object") {
       const object = Cu.cloneInto({}, scope);
       Object.keys(value).forEach(function (key) {
-        object[key] = toContentValue(value[key], scope);
+        Object.defineProperty(object, key, {
+          value: toContentValue(value[key], scope),
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
       });
       return object;
     }
@@ -390,6 +400,13 @@
     return descriptor;
   }
 
+  let rendererReadySent = false;
+  function notifyRendererReady() {
+    if (rendererReadySent) return;
+    rendererReadySent = true;
+    sendIpcRequest("newt:rendererReady", "").catch(function () {});
+  }
+
   let actionPollStarted = false;
   function startActionPolling() {
     if (actionPollStarted) return;
@@ -431,6 +448,7 @@
                 writable: false
               });
             });
+            notifyRendererReady();
             log("ContextBridge exposed: " + Object.keys(exposed).join(","));
           } catch (e) {
             log("ContextBridge error: " + e);
@@ -519,6 +537,7 @@
 
       scope.newt = api;
 
+      notifyRendererReady();
       if (getEnv("NEWT_NODE_MODE", "")) startActionPolling();
       log("Bridge injected into " + contentWindow.location.href);
     } catch (e) {

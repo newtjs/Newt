@@ -227,7 +227,7 @@ int main(int argc, char* argv[]) {
     if (lastSlash) *lastSlash = '\0';
 
     const fs::path repoRoot = fs::weakly_canonical(fs::path(exePath) / "..");
-    const fs::path shellAppDir = repoRoot / "app";
+    fs::path shellAppDir = repoRoot / "app";
 
     if (newt_cli::HandleInit(argc, argv, shellAppDir)) return 0;
     if (newt_cli::HandleBuild(argc, argv, fs::path(exePath) / "newt", repoRoot)) return 0;
@@ -295,10 +295,16 @@ int main(int argc, char* argv[]) {
     snprintf(appIni, sizeof(appIni), "%s/../app/application.ini", exePath);
 
     if (access(geckoBin, X_OK) == -1) {
+        snprintf(geckoDir, sizeof(geckoDir), "%s/../runtime/vendor/gecko/bin", exePath);
+        snprintf(geckoBin, sizeof(geckoBin), "%s/firefox", geckoDir);
+        snprintf(appIni, sizeof(appIni), "%s/../runtime/app/application.ini", exePath);
+    }
+    if (access(geckoBin, X_OK) == -1) {
         snprintf(geckoDir, sizeof(geckoDir), "./vendor/gecko/bin");
         snprintf(geckoBin, sizeof(geckoBin), "%s/firefox", geckoDir);
         snprintf(appIni, sizeof(appIni), "./app/application.ini");
     }
+    shellAppDir = fs::path(appIni).parent_path();
 
     const pid_t mainPid = getpid();
     const std::string ipcToken = RandomHex(16);
@@ -370,6 +376,16 @@ int main(int argc, char* argv[]) {
         return std::string("ok");
     });
 
+    ipc.setHandler("newt:sendToRenderer", [&ipc](const std::string& data) {
+        ipc.sendToWorker("newt:rendererEvent", data);
+        return std::string("ok");
+    });
+
+    ipc.setHandler("newt:rendererReady", [&ipc](const std::string&) {
+        ipc.sendToWorker("newt:appEvent", "ready-to-show");
+        return std::string("ok");
+    });
+
     auto runZenity = [](const char* command) {
         FILE* pipe = popen(command, "r");
         if (!pipe) throw std::runtime_error("Could not start zenity");
@@ -400,6 +416,23 @@ int main(int argc, char* argv[]) {
             throw std::runtime_error("xdg-open returned an error");
         }
         return std::string("opened: ") + url;
+    });
+
+    ipc.setHandler("shell:openPath", [](const std::string& targetPath) {
+        if (targetPath.empty()) throw std::runtime_error("Empty path");
+        const std::string opener = FindExecutable("xdg-open");
+        char* args[] = { const_cast<char*>("xdg-open"),
+                         const_cast<char*>(targetPath.c_str()), nullptr };
+        pid_t child = -1;
+        if (posix_spawn(&child, opener.c_str(), nullptr, nullptr, args, environ) != 0) {
+            throw std::runtime_error("posix_spawn failed for xdg-open");
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            throw std::runtime_error("xdg-open returned an error");
+        }
+        return std::string("opened: ") + targetPath;
     });
 
     ipc.setHandler("dialog:openFile", [runZenity](const std::string&) {
@@ -448,9 +481,12 @@ int main(int argc, char* argv[]) {
     pid_t nodePid = -1;
     if (nodeMode) {
         const fs::path localPackages = fs::path(exePath) / "packages";
+        const fs::path parentPackages = fs::path(exePath) / ".." / "packages";
+        const fs::path runtimePackages = fs::path(exePath) / ".." / "runtime" /
+                                         "packages";
         const fs::path packagesDir = fs::weakly_canonical(
             fs::exists(localPackages) ? localPackages
-                                      : fs::path(exePath) / ".." / "packages");
+            : (fs::exists(parentPackages) ? parentPackages : runtimePackages));
         std::string nodePath = packagesDir.string();
         if (const char* existing = getenv("NODE_PATH")) {
             nodePath += ":" + std::string(existing);
@@ -563,6 +599,8 @@ int main(int argc, char* argv[]) {
 
     int geckoStatus = 0;
     waitpid(geckoPid, &geckoStatus, 0);
+    ipc.sendToWorker("newt:appEvent", "closed");
+    ipc.sendToWorker("newt:appEvent", "window-all-closed");
 
     if (nodePid > 0) {
         kill(nodePid, SIGTERM);

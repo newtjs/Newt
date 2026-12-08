@@ -8,6 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs');
 const EventEmitter = require('node:events');
+const { spawnSync } = require('node:child_process');
 const vm = require('node:vm');
 
 const SOCKET = process.env.NEWT_IPC_SOCKET || '';
@@ -159,6 +160,13 @@ class IpcConnection {
     };
     this.on(channel, wrapped);
   }
+
+  emit(channel, data) {
+    if (!this.listeners.has(channel)) return;
+    for (const listener of [...this.listeners.get(channel)]) {
+      try { listener(data); } catch (e) { console.error(e); }
+    }
+  }
 }
 
 const mainConnection = new IpcConnection(SOCKET, { outgoing: true });
@@ -174,7 +182,9 @@ function readPackageJson() {
   }
 }
 
-const app = {
+const app = new EventEmitter();
+
+Object.assign(app, {
   whenReady() {
     return Promise.all([mainConnection.ready, workerConnection.ready])
       .then(() => undefined);
@@ -203,14 +213,32 @@ const app = {
   getName() {
     return readPackageJson().name || path.basename(APP_DIR);
   }
-};
+});
+
+workerConnection.on('newt:appEvent', (data) => {
+  app.emit(decodePayload(data));
+});
+
+workerConnection.on('newt:rendererEvent', (raw) => {
+  const payload = decodePayload(raw);
+  if (!payload || typeof payload !== 'object') return;
+  mainConnection.emit(payload.channel, encodePayload(payload.args || []));
+});
 
 
+
+class WebContents {
+  send(channel, ...args) {
+    return mainConnection.request('newt:sendToRenderer',
+                                  encodePayload({ channel, args }));
+  }
+}
 
 class BrowserWindow extends EventEmitter {
   constructor(options = {}) {
     super();
     this.options = options;
+    this.webContents = new WebContents();
     if (options.preload) {
       loadPreload(path.resolve(APP_DIR, options.preload)).catch((error) => {
         console.error('[newt] preload error:', error);
@@ -351,10 +379,18 @@ const ipcRenderer = {
     return mainConnection.request(channel, data).then(decodePayload);
   },
   on(channel, listener) {
-    mainConnection.on(channel, (data) => listener(decodePayload(data)));
+    mainConnection.on(channel, (data) => {
+      const decoded = decodePayload(data);
+      if (Array.isArray(decoded)) listener(...decoded);
+      else listener(decoded);
+    });
   },
   once(channel, listener) {
-    mainConnection.once(channel, (data) => listener(decodePayload(data)));
+    mainConnection.once(channel, (data) => {
+      const decoded = decodePayload(data);
+      if (Array.isArray(decoded)) listener(...decoded);
+      else listener(decoded);
+    });
   }
 };
 
@@ -435,10 +471,70 @@ workerConnection.onRequest = async function (message) {
   }
 };
 
+const shell = {
+  openExternal(url) {
+    return mainConnection.request('shell:openExternal', String(url));
+  },
+  openPath(targetPath) {
+    return mainConnection.request('shell:openPath', String(targetPath));
+  }
+};
+
+const dialog = {
+  async showOpenDialog(options = {}) {
+    const result = await mainConnection.request('dialog:openFile', '');
+    void options;
+    if (!result) return { canceled: true, filePaths: [] };
+    return { canceled: false, filePaths: [result], filePath: result };
+  },
+
+  async showSaveDialog(options = {}) {
+    const result = await mainConnection.request('dialog:saveFile', '');
+    void options;
+    if (!result) return { canceled: true, filePath: '' };
+    return { canceled: false, filePath: result, filePaths: [result] };
+  }
+};
+
+function runClipboard(command, args, input) {
+  const options = {
+    input,
+    encoding: 'utf8',
+    stdio: input === undefined ? ['ignore', 'pipe', 'pipe']
+                               : ['pipe', 'ignore', 'ignore']
+  };
+  const result = spawnSync(command, args, options);
+  if (result.error || result.status !== 0) return null;
+  return typeof result.stdout === 'string'
+    ? result.stdout.replace(/\r?\n$/, '')
+    : result.stdout;
+}
+
+const clipboard = {
+  readText() {
+    if (process.env.WAYLAND_DISPLAY) {
+      return runClipboard('wl-paste', []) || '';
+    }
+    return runClipboard('xclip', ['-selection', 'clipboard', '-o']) || '';
+  },
+
+  writeText(text) {
+    const value = String(text);
+    if (process.env.WAYLAND_DISPLAY) {
+      return runClipboard('wl-copy', [], value) !== null;
+    }
+    return runClipboard('xclip', ['-selection', 'clipboard'], value) !== null;
+  }
+};
+
 module.exports = {
   app,
   BrowserWindow,
+  WebContents,
   ipcMain,
   ipcRenderer,
-  contextBridge
+  contextBridge,
+  shell,
+  dialog,
+  clipboard
 };

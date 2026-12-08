@@ -1,0 +1,58 @@
+name: Release Newt.js
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake libgtk-3-dev
+
+      - name: Build native binary
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+
+      - name: Package release artifact
+        run: |
+          mkdir -p /tmp/newt-release/newt-linux-x64
+          cp build/newt /tmp/newt-release/newt-linux-x64/newt
+          cp -r app /tmp/newt-release/newt-linux-x64/app
+          cp -r packages /tmp/newt-release/newt-linux-x64/packages
+          cp runtime.json /tmp/newt-release/newt-linux-x64/runtime.json
+          tar -czf newt-linux-x64.tar.gz \
+            --transform 's,^newt-linux-x64,newt-linux-x64,' \
+            -C /tmp/newt-release newt-linux-x64
+          sha256sum newt-linux-x64.tar.gz > newt-linux-x64.tar.gz.sha256
+
+      - name: Create builder token
+        id: builder-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ steps.builder-token.outputs.token }}
+          files: |
+            newt-linux-x64.tar.gz
+            newt-linux-x64.tar.gz.sha256
+          generate_release_notes: true

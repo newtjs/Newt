@@ -413,7 +413,18 @@ async function loadPreload(preloadPath) {
   const source = await fs.promises.readFile(preloadPath, 'utf8');
   for (const key of Object.keys(exposedApi)) delete exposedApi[key];
 
+  const safeProcess = Object.freeze({
+    platform: process.platform,
+    arch: process.arch,
+    type: 'renderer',
+    versions: Object.freeze({
+      node: process.versions.node,
+      newt: app.getVersion()
+    })
+  });
+
   const sandbox = {
+    process: safeProcess,
     require: (id) => {
       if (id === 'newt') return { contextBridge, ipcRenderer };
       throw new Error('require is limited to "newt" in preload');

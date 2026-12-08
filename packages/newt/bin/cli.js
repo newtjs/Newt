@@ -19,6 +19,19 @@ async function main() {
     await ensureRuntimeInstalled();
   }
 
+  if (!fs.existsSync(localBinary) && fs.existsSync(runtimeBinary)) {
+    const packageRoot = path.resolve(__dirname, '..');
+    const runtimePackage = path.join(packageRoot, 'runtime', 'packages', 'newt');
+    fs.mkdirSync(runtimePackage, { recursive: true });
+    for (const name of ['index.js', 'index.d.ts', 'package.json',
+                        'runtime.json', 'LICENSE', 'NOTICE']) {
+      const source = path.join(packageRoot, name);
+      if (fs.existsSync(source)) {
+        fs.copyFileSync(source, path.join(runtimePackage, name));
+      }
+    }
+  }
+
   const candidates = [localBinary, runtimeBinary];
   const binary = candidates.find((candidate) => fs.existsSync(candidate));
   if (!binary) {

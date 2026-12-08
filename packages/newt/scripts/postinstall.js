@@ -107,7 +107,7 @@ async function installCore() {
   fs.rmSync(archive, { force: true });
 }
 
-async function main() {
+async function ensureRuntimeInstalled() {
   if (process.env.NEWT_SKIP_DOWNLOAD === '1') {
     console.warn('[newt] NEWT_SKIP_DOWNLOAD is set, skipping runtime download');
     return;
@@ -116,8 +116,10 @@ async function main() {
     await installRuntime();
     await installCore();
   } catch (error) {
-    console.warn(`[newt] postinstall warning: ${error.message}`);
+    console.warn(`[newt] runtime install warning: ${error.message}`);
   }
 }
 
-main();
+module.exports = { ensureRuntimeInstalled };
+
+if (require.main === module) ensureRuntimeInstalled();

@@ -290,16 +290,28 @@ int main(int argc, char* argv[]) {
     setenv("NEWT_BIN_PATH", fullBinPath.c_str(), 1);
 
     char geckoDir[PATH_MAX], geckoBin[PATH_MAX], appIni[PATH_MAX];
-    snprintf(geckoDir, sizeof(geckoDir), "%s/../vendor/gecko/bin", exePath);
-    snprintf(geckoBin, sizeof(geckoBin), "%s/firefox", geckoDir);
-    snprintf(appIni, sizeof(appIni), "%s/../app/application.ini", exePath);
-
-    if (access(geckoBin, X_OK) == -1) {
-        snprintf(geckoDir, sizeof(geckoDir), "%s/../runtime/vendor/gecko/bin", exePath);
+    const char* geckoCandidates[] = {
+        "%s/vendor/newt-runtime/bin",
+        "%s/../vendor/newt-runtime/bin",
+        "%s/../runtime/vendor/newt-runtime/bin",
+        "%s/vendor/gecko/bin",
+        "%s/../vendor/gecko/bin",
+        "%s/../runtime/vendor/gecko/bin"
+    };
+    geckoBin[0] = '\0';
+    for (const char* candidate : geckoCandidates) {
+        snprintf(geckoDir, sizeof(geckoDir), candidate, exePath);
         snprintf(geckoBin, sizeof(geckoBin), "%s/firefox", geckoDir);
-        snprintf(appIni, sizeof(appIni), "%s/../runtime/app/application.ini", exePath);
+        if (access(geckoBin, X_OK) == 0) break;
     }
-    if (access(geckoBin, X_OK) == -1) {
+    if (access(geckoBin, X_OK) == 0) {
+        const fs::path localIni = fs::path(exePath) / "app" / "application.ini";
+        if (fs::exists(localIni)) {
+            snprintf(appIni, sizeof(appIni), "%s", localIni.c_str());
+        } else {
+            snprintf(appIni, sizeof(appIni), "%s/../app/application.ini", exePath);
+        }
+    } else {
         snprintf(geckoDir, sizeof(geckoDir), "./vendor/gecko/bin");
         snprintf(geckoBin, sizeof(geckoBin), "%s/firefox", geckoDir);
         snprintf(appIni, sizeof(appIni), "./app/application.ini");
@@ -492,7 +504,21 @@ int main(int argc, char* argv[]) {
             nodePath += ":" + std::string(existing);
         }
         setenv("NODE_PATH", nodePath.c_str(), 1);
-        const std::string nodeBinary = FindExecutable("node");
+
+        std::string nodeBinary;
+        for (const fs::path& candidate : {
+                 fs::path(exePath) / "vendor" / "newt-runtime" / "bin" / "node",
+                 fs::path(exePath) / ".." / "vendor" / "newt-runtime" / "bin" / "node",
+                 fs::path(exePath) / ".." / "runtime" / "vendor" / "newt-runtime" /
+                     "bin" / "node"}) {
+            if (fs::exists(candidate) && access(candidate.c_str(), X_OK) == 0) {
+                nodeBinary = candidate.string();
+                break;
+            }
+        }
+        if (nodeBinary.empty()) nodeBinary = FindExecutable("node");
+        std::cout << "[NewtJS] Node binary: " << nodeBinary << std::endl;
+
         char* nodeArgs[] = { const_cast<char*>("node"),
                              const_cast<char*>(nodeEntry.c_str()), nullptr };
         if (posix_spawn(&nodePid, nodeBinary.c_str(), nullptr, nullptr,

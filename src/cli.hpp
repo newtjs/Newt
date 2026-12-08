@@ -377,8 +377,13 @@ inline bool HandleBuild(int argc, char* argv[], const fs::path& exePath,
 
     
 
-    CopyTree(repoRoot / "vendor" / "gecko" / "bin",
-             output / "vendor" / "gecko" / "bin");
+    const fs::path bundledRuntime = repoRoot / "vendor" / "newt-runtime";
+    if (fs::exists(bundledRuntime / "bin" / "firefox")) {
+        CopyTree(bundledRuntime, output / "vendor" / "newt-runtime");
+    } else {
+        CopyTree(repoRoot / "vendor" / "gecko" / "bin",
+                 output / "vendor" / "gecko" / "bin");
+    }
     CopyTree(repoRoot / "app", output / "app");
     CopyTree(repoRoot / "packages", output / "packages");
 

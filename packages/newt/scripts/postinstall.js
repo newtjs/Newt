@@ -50,25 +50,39 @@ function extract(archive, destination) {
   return result.status === 0;
 }
 
-async function installGecko() {
-  const gecko = config.gecko;
-  const firefox = path.join(runtimeDir, 'vendor', 'gecko', 'bin', 'firefox');
-  const marker = path.join(runtimeDir, '.installed-gecko-tag');
-  if (fs.existsSync(firefox) && fs.existsSync(marker) &&
-      fs.readFileSync(marker, 'utf8').trim() === gecko.tag) {
+async function installRuntime() {
+  const runtime = config.gecko;
+  const target = path.join(runtimeDir, 'vendor', 'newt-runtime');
+  const firefox = path.join(target, 'bin', 'firefox');
+  const node = path.join(target, 'bin', 'node');
+  const marker = path.join(runtimeDir, '.installed-runtime-tag');
+
+  if (fs.existsSync(firefox) && fs.existsSync(node) &&
+      fs.existsSync(marker) &&
+      fs.readFileSync(marker, 'utf8').trim() === runtime.tag) {
     return;
   }
 
-  const archive = path.join(runtimeDir, `${gecko.asset}`);
-  const url = releaseUrl(gecko.repo, gecko.tag, gecko.asset);
-  if (!(await download(url, archive))) return;
-  if (gecko.sha256 && sha256(archive) !== gecko.sha256) {
-    throw new Error('[newt] Gecko runtime SHA256 mismatch');
+  const archive = path.join(runtimeDir, runtime.asset);
+  const urls = [
+    releaseUrl(runtime.repo, runtime.tag, runtime.asset),
+    releaseUrl(runtime.repo, runtime.tag, 'newt-gecko-linux-x64.tar.gz')
+  ];
+  let downloaded = false;
+  for (const url of urls) {
+    if (await download(url, archive)) { downloaded = true; break; }
   }
-  if (!extract(archive, path.join(runtimeDir, 'vendor', 'gecko'))) {
-    throw new Error('[newt] failed to extract Gecko runtime');
+  if (!downloaded) return;
+
+  if (runtime.sha256 && sha256(archive) !== runtime.sha256) {
+    throw new Error('[newt] runtime SHA256 mismatch');
   }
-  fs.writeFileSync(marker, gecko.tag);
+  if (!extract(archive, target)) {
+    throw new Error('[newt] failed to extract runtime');
+  }
+  fs.chmodSync(node, 0o755);
+  if (fs.existsSync(firefox)) fs.chmodSync(firefox, 0o755);
+  fs.writeFileSync(marker, runtime.tag);
   fs.rmSync(archive, { force: true });
 }
 
@@ -93,7 +107,7 @@ async function main() {
     return;
   }
   try {
-    await installGecko();
+    await installRuntime();
     await installCore();
   } catch (error) {
     console.warn(`[newt] postinstall warning: ${error.message}`);

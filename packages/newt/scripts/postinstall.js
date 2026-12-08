@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { once } = require('node:events');
 const { spawnSync } = require('node:child_process');
 
 const packagedConfig = path.join(__dirname, '..', 'runtime.json');
@@ -15,20 +16,76 @@ function releaseUrl(repo, tag, asset) {
   return `https://github.com/${repo}/releases/download/${tag}/${asset}`;
 }
 
-async function download(url, destination, attempts = 3) {
+const INACTIVITY_MS = 60000;
+
+function formatMB(bytes) {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+async function download(url, destination, label, attempts = 3) {
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    let timer = null;
+    let output = null;
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(120000) });
+      const controller = new AbortController();
+      const arm = () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          controller.abort(new Error('inactivity timeout'));
+        }, INACTIVITY_MS);
+      };
+
+      arm();
+      const response = await fetch(url, { signal: controller.signal });
+      arm();
+
       if (response.status === 404) {
+        clearTimeout(timer);
         console.warn(`[newt] release asset not published yet: ${url}`);
         return false;
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const buffer = Buffer.from(await response.arrayBuffer());
+
+      const total = Number(response.headers.get('content-length') || 0);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
-      fs.writeFileSync(destination, buffer);
+      output = fs.createWriteStream(destination);
+
+      let received = 0;
+      let lastReported = -1;
+      if (response.body) {
+        for await (const chunk of response.body) {
+          arm();
+          if (!output.write(chunk)) await once(output, 'drain');
+          received += chunk.length;
+          if (total) {
+            const mb = Math.floor(received / (1024 * 1024));
+            if (mb !== lastReported) {
+              lastReported = mb;
+              process.stdout.write(
+                `\r[newt] Downloading ${label}: ${formatMB(received)} MB / ${formatMB(total)} MB`
+              );
+            }
+          }
+        }
+      }
+
+      clearTimeout(timer);
+      if (total) {
+        process.stdout.write(
+          `\r[newt] Downloading ${label}: ${formatMB(received)} MB / ${formatMB(total)} MB\n`
+        );
+      } else {
+        process.stdout.write(`\r[newt] Downloading ${label}: ${formatMB(received)} MB\n`);
+      }
+
+      await new Promise((resolve, reject) => {
+        output.on('error', reject);
+        output.end(resolve);
+      });
       return true;
     } catch (error) {
+      if (timer) clearTimeout(timer);
+      if (output) output.destroy();
       console.warn(`[newt] download attempt ${attempt} failed: ${error.message}`);
       if (attempt === attempts) return false;
       await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
@@ -71,7 +128,7 @@ async function installRuntime() {
   ];
   let downloaded = false;
   for (const url of urls) {
-    if (await download(url, archive)) { downloaded = true; break; }
+    if (await download(url, archive, 'runtime')) { downloaded = true; break; }
   }
   if (!downloaded) return;
 
@@ -94,7 +151,7 @@ async function installCore() {
 
   const archive = path.join(runtimeDir, core.asset);
   const url = `https://github.com/${core.repo}/releases/latest/download/${core.asset}`;
-  if (!(await download(url, archive))) return;
+  if (!(await download(url, archive, 'core'))) return;
   if (!extract(archive, runtimeDir)) {
     throw new Error('[newt] failed to extract core runtime');
   }

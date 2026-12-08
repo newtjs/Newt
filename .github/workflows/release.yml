@@ -34,6 +34,7 @@ jobs:
           mkdir -p vendor/newt-runtime
           tar -xzf newt-runtime-linux-x64.tar.gz -C vendor/newt-runtime --strip-components=1
           test -x vendor/newt-runtime/bin/firefox
+          test -x vendor/newt-runtime/bin/node
 
       - name: Build native binary
         run: |

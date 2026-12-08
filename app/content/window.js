@@ -145,7 +145,14 @@
                           .getService(Ci.nsISocketTransportService)
                           .createUnixDomainTransport(socketFile);
 
+      const token = getEnv("NEWT_IPC_TOKEN", "");
+      if (!token) throw new Error("NEWT_IPC_TOKEN is not set");
+
       ipcOutput = transport.openOutputStream(0, -1, 0);
+      const auth = JSON.stringify({ auth: token }) + "\n";
+      ipcOutput.write(auth, auth.length);
+      ipcOutput.flush();
+
       const input = transport.openInputStream(0, -1, 0);
 
       const pump = Cc["@mozilla.org/network/input-stream-pump;1"]
@@ -248,6 +255,92 @@
   }
 
   
+  const PAYLOAD_TAG = "__newtPayload__";
+  const BYTES_TAG = "__newtBytes__";
+
+  function encodeValue(value) {
+    if (value === null || value === undefined) return null;
+    if (typeof value === "string" || typeof value === "number" ||
+        typeof value === "boolean") {
+      return value;
+    }
+    const isBytes = value && typeof value === "object" &&
+      (Object.prototype.toString.call(value).indexOf("Uint8Array") >= 0 ||
+       value.constructor && value.constructor.name === "Uint8Array");
+    if (isBytes) {
+      const bytes = Cu.cloneInto(value, window);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      const result = {};
+      result[BYTES_TAG] = btoa(binary);
+      return result;
+    }
+    if (Array.isArray(value)) return value.map(encodeValue);
+    if (typeof value === "object") {
+      const result = {};
+      Object.keys(value).forEach(function (key) {
+        result[key] = encodeValue(value[key]);
+      });
+      return result;
+    }
+    return String(value);
+  }
+
+  function encodePayload(value) {
+    const result = {};
+    result[PAYLOAD_TAG] = true;
+    result.value = encodeValue(value);
+    return JSON.stringify(result);
+  }
+
+  function decodePayload(raw) {
+    if (typeof raw !== "string") return raw;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed[PAYLOAD_TAG]) return parsed.value;
+    } catch (e) {
+      return raw;
+    }
+    return raw;
+  }
+
+  function toContentValue(value, scope) {
+    if (value && typeof value === "object" && !Array.isArray(value) &&
+        typeof value[BYTES_TAG] === "string") {
+      const binary = atob(value[BYTES_TAG]);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return Cu.cloneInto(bytes, scope);
+    }
+    if (Array.isArray(value)) {
+      const array = Cu.cloneInto([], scope);
+      value.forEach(function (item, index) {
+        array[index] = toContentValue(item, scope);
+      });
+      return array;
+    }
+    if (value && typeof value === "object") {
+      const object = Cu.cloneInto({}, scope);
+      Object.keys(value).forEach(function (key) {
+        object[key] = toContentValue(value[key], scope);
+      });
+      return object;
+    }
+    return value;
+  }
+
+  function freezeDeep(value) {
+    if (value && typeof value === "object" && typeof value !== "function") {
+      Object.keys(value).forEach(function (key) {
+        freezeDeep(value[key]);
+      });
+      try { Object.freeze(value); } catch (e) {}
+    }
+    return value;
+  }
+
   function buildExposedValue(scope, descriptor) {
     if (descriptor && typeof descriptor === "object" &&
         !Array.isArray(descriptor) &&
@@ -257,10 +350,10 @@
         const args = Array.from(arguments);
         return new scope.Promise(function (resolve, reject) {
           sendIpcRequest("newt:preloadCall",
-                         JSON.stringify([id, JSON.stringify(args)])).then(
+                         JSON.stringify([id, encodePayload(args)])).then(
             function (result) {
               try {
-                resolve(Cu.cloneInto(result, scope));
+                resolve(toContentValue(decodePayload(result), scope));
               } catch (e) {
                 reject(new scope.Error(String(e)));
               }
@@ -278,7 +371,7 @@
       descriptor.forEach(function (value, index) {
         array[index] = buildExposedValue(scope, value);
       });
-      return array;
+      return freezeDeep(array);
     }
 
     if (descriptor && typeof descriptor === "object") {
@@ -287,11 +380,11 @@
         Object.defineProperty(object, key, {
           value: buildExposedValue(scope, descriptor[key]),
           enumerable: true,
-          configurable: true,
+          configurable: false,
           writable: false
         });
       });
-      return object;
+      return freezeDeep(object);
     }
 
     return descriptor;
@@ -333,8 +426,8 @@
             const exposed = JSON.parse(state);
             Object.keys(exposed).forEach(function (key) {
               Object.defineProperty(scope, key, {
-                value: buildExposedValue(scope, exposed[key]),
-                configurable: true,
+                value: freezeDeep(buildExposedValue(scope, exposed[key])),
+                configurable: false,
                 writable: false
               });
             });
@@ -395,8 +488,8 @@
       }, windowApi, { defineAs: "setTitle" });
 
       Object.defineProperty(api, "window", {
-        value: windowApi,
-        configurable: true,
+        value: freezeDeep(windowApi),
+        configurable: false,
         writable: false
       });
 
@@ -418,8 +511,8 @@
       for (const [name, ns] of [["shell", shellApi], ["dialog", dialogApi],
                                 ["fs", fsApi]]) {
         Object.defineProperty(api, name, {
-          value: ns,
-          configurable: true,
+          value: freezeDeep(ns),
+          configurable: false,
           writable: false
         });
       }

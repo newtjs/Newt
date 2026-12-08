@@ -9,11 +9,11 @@ const os = require('node:os');
 const fs = require('node:fs');
 const EventEmitter = require('node:events');
 const vm = require('node:vm');
-const { createRequire } = require('node:module');
 
 const SOCKET = process.env.NEWT_IPC_SOCKET || '';
 const WORKER_SOCKET = process.env.NEWT_IPC_WORKER_SOCKET || '';
 const APP_DIR = process.env.NEWT_APP_DIR || process.cwd();
+const TOKEN = process.env.NEWT_IPC_TOKEN || '';
 
 class IpcConnection {
   constructor(socketPath, { outgoing = true } = {}) {
@@ -21,6 +21,7 @@ class IpcConnection {
     this.outgoing = outgoing;
     this.nextId = 1;
     this.pending = new Map();
+    this.listeners = new Map();
     this.buffer = '';
     this.connected = false;
     this.onRequest = null;
@@ -36,9 +37,14 @@ class IpcConnection {
       this._rejectReady(new Error('Newt IPC socket not configured'));
       return;
     }
+    if (!TOKEN) {
+      this._rejectReady(new Error('NEWT_IPC_TOKEN is not set'));
+      return;
+    }
     this.socket = net.createConnection(this.socketPath);
     this.socket.on('connect', () => {
       this.connected = true;
+      this.socket.write(JSON.stringify({ auth: TOKEN }) + '\n');
       this._resolveReady();
     });
     this.socket.on('error', (err) => {
@@ -80,6 +86,15 @@ class IpcConnection {
         else entry.reject(Object.assign(new Error(message.error), {
           code: 'NEWT_IPC_ERROR'
         }));
+        continue;
+      }
+
+      if (typeof message.channel === 'string' && !('ok' in message) &&
+          this.listeners.has(message.channel)) {
+        const listeners = this.listeners.get(message.channel);
+        for (const listener of [...listeners]) {
+          try { listener(message.data); } catch (e) { console.error(e); }
+        }
         continue;
       }
 
@@ -125,6 +140,24 @@ class IpcConnection {
         ? value
         : JSON.stringify(value)
     });
+  }
+
+  on(channel, listener) {
+    if (!this.listeners.has(channel)) this.listeners.set(channel, new Set());
+    this.listeners.get(channel).add(listener);
+  }
+
+  off(channel, listener) {
+    if (!this.listeners.has(channel)) return;
+    this.listeners.get(channel).delete(listener);
+  }
+
+  once(channel, listener) {
+    const wrapped = (data) => {
+      this.off(channel, wrapped);
+      listener(data);
+    };
+    this.on(channel, wrapped);
   }
 }
 
@@ -237,19 +270,65 @@ const ipcMain = {
   }
 };
 
-function parseArgs(data) {
-  if (!data) return [];
-  try {
-    const parsed = JSON.parse(data);
-    if (Array.isArray(parsed)) return parsed;
-    return [parsed];
-  } catch (e) {
-    return [data];
+const PAYLOAD_TAG = '__newtPayload__';
+const BYTES_TAG = '__newtBytes__';
+
+function encodeValue(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' || typeof value === 'number' ||
+      typeof value === 'boolean') {
+    return value;
   }
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    const result = {};
+    result[BYTES_TAG] = Buffer.from(value).toString('base64');
+    return result;
+  }
+  if (Array.isArray(value)) return value.map(encodeValue);
+  if (typeof value === 'object') {
+    const result = {};
+    for (const key of Object.keys(value)) result[key] = encodeValue(value[key]);
+    return result;
+  }
+  return String(value);
 }
 
-function stringifyResult(value) {
-  return typeof value === 'string' ? value : JSON.stringify(value);
+function decodeValue(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value) &&
+      typeof value[BYTES_TAG] === 'string') {
+    return Uint8Array.from(Buffer.from(value[BYTES_TAG], 'base64'));
+  }
+  if (Array.isArray(value)) return value.map(decodeValue);
+  if (value && typeof value === 'object') {
+    const result = {};
+    for (const key of Object.keys(value)) result[key] = decodeValue(value[key]);
+    return result;
+  }
+  return value;
+}
+
+function encodePayload(value) {
+  const result = {};
+  result[PAYLOAD_TAG] = true;
+  result.value = encodeValue(value);
+  return JSON.stringify(result);
+}
+
+function decodePayload(raw) {
+  if (typeof raw !== 'string') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed[PAYLOAD_TAG]) return decodeValue(parsed.value);
+  } catch (e) {
+    return raw;
+  }
+  return raw;
+}
+
+function decodeArgs(raw) {
+  if (!raw) return [];
+  const decoded = decodePayload(raw);
+  return Array.isArray(decoded) ? decoded : [decoded];
 }
 
 
@@ -265,11 +344,17 @@ const contextBridge = {
 };
 
 const ipcRenderer = {
-  invoke(channel, data = '') {
-    return mainConnection.request(channel, data);
+  invoke(channel, ...args) {
+    const data = args.length === 1 && typeof args[0] === 'string'
+      ? args[0]
+      : encodePayload(args.length === 1 ? args[0] : args);
+    return mainConnection.request(channel, data).then(decodePayload);
   },
-  send(channel, data = '') {
-    mainConnection.request(channel, data).catch(() => {});
+  on(channel, listener) {
+    mainConnection.on(channel, (data) => listener(decodePayload(data)));
+  },
+  once(channel, listener) {
+    mainConnection.once(channel, (data) => listener(decodePayload(data)));
   }
 };
 
@@ -292,23 +377,25 @@ async function loadPreload(preloadPath) {
   const source = await fs.promises.readFile(preloadPath, 'utf8');
   for (const key of Object.keys(exposedApi)) delete exposedApi[key];
 
-  const requireFromPreload = createRequire(preloadPath);
   const sandbox = {
-    require: requireFromPreload,
-    console,
-    process,
-    Buffer,
-    URL,
-    TextEncoder,
-    TextDecoder,
+    require: (id) => {
+      if (id === 'newt') return { contextBridge, ipcRenderer };
+      throw new Error('require is limited to "newt" in preload');
+    },
+    console: {
+      log: (...args) => console.log(...args),
+      warn: (...args) => console.warn(...args),
+      error: (...args) => console.error(...args)
+    },
     setTimeout,
     clearTimeout,
     setInterval,
     clearInterval,
-    module: { exports: {} },
-    exports: {},
-    __dirname: path.dirname(preloadPath),
-    __filename: preloadPath,
+    URL,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    ArrayBuffer,
     ipcRenderer,
     contextBridge
   };
@@ -328,19 +415,18 @@ workerConnection.onRequest = async function (message) {
       try { call = JSON.parse(data || '[]'); } catch (e) { call = []; }
       const fn = preloadFunctions.get(Number(call[0]));
       if (!fn) throw new Error(`Unknown preload function: ${call[0]}`);
-      let args = [];
-      try { args = JSON.parse(call[1] || '[]'); } catch (e) { args = []; }
+      const args = decodeArgs(call[1]);
       const result = await fn(...args);
-      return { ok: true, result: stringifyResult(result) };
+      return { ok: true, result: encodePayload(result) };
     }
 
     const handler = ipcHandlers.get(channel);
     if (!handler) throw new Error(`No ipcMain handler for "${channel}"`);
     const event = { sender: null, reply: (channelName, value) => {
-      mainConnection.request(channelName, stringifyResult(value)).catch(() => {});
+      mainConnection.request(channelName, encodePayload(value)).catch(() => {});
     } };
-    const result = await handler(event, ...parseArgs(data));
-    return { ok: true, result: stringifyResult(result) };
+    const result = await handler(event, ...decodeArgs(data));
+    return { ok: true, result: encodePayload(result) };
   } catch (error) {
     return {
       ok: false,

@@ -8,6 +8,7 @@
 
 
 #include <poll.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -15,6 +16,8 @@
 
 #include <atomic>
 #include <cctype>
+#include <cstdlib>
+#include <fstream>
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
@@ -44,7 +47,8 @@ public:
         bool ready = false;
     };
 
-    explicit IpcServer(std::string path) : path_(std::move(path)) {}
+    explicit IpcServer(std::string path = "")
+        : path_(path.empty() ? MakeSocketPath() : std::move(path)) {}
 
     ~IpcServer() { stop(); }
 
@@ -55,6 +59,8 @@ public:
 
     const std::string& path() const { return path_; }
     std::string workerPath() const { return path_ + ".node"; }
+
+    void setAuthToken(std::string token) { authToken_ = std::move(token); }
 
     void setHandler(const std::string& channel, Handler handler) {
         std::lock_guard<std::mutex> lock(handlersMutex_);
@@ -227,6 +233,40 @@ public:
     }
 
 private:
+    static std::string MakeSocketPath() {
+        const char* runtimeDir = std::getenv("XDG_RUNTIME_DIR");
+        std::string dir = (runtimeDir && *runtimeDir) ? runtimeDir : "/tmp";
+        unsigned char bytes[12] = {};
+        std::ifstream random("/dev/urandom", std::ios::binary);
+        if (random.is_open()) random.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
+        std::string suffix;
+        static const char* hex = "0123456789abcdef";
+        for (unsigned char byte : bytes) {
+            suffix += hex[(byte >> 4) & 0xF];
+            suffix += hex[byte & 0xF];
+        }
+        return dir + "/newt-ipc-" + suffix + ".sock";
+    }
+
+    static bool ParseAuth(const std::string& line, std::string& token) {
+        const size_t key = line.find("\"auth\"");
+        if (key == std::string::npos) return false;
+        size_t colon = line.find(':', key + 6);
+        if (colon == std::string::npos) return false;
+        ++colon;
+        skipWhitespace(line, colon);
+        return parseString(line, colon, token);
+    }
+
+    bool checkAuth(int fd, const std::string& line) {
+        std::string token;
+        if (!ParseAuth(line, token) || token != authToken_) {
+            sendAll(fd, makeResponse(0, false, "unauthorized"));
+            return false;
+        }
+        return true;
+    }
+
     static int listenOn(const std::string& path) {
         ::unlink(path.c_str());
         const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
@@ -239,8 +279,10 @@ private:
             offsetof(struct sockaddr_un, sun_path) + std::strlen(addr.sun_path) + 1);
 
         if (::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), len) < 0 ||
+            ::chmod(path.c_str(), 0600) < 0 ||
             ::listen(fd, 16) < 0) {
             ::close(fd);
+            ::unlink(path.c_str());
             return -1;
         }
         return fd;
@@ -287,6 +329,7 @@ private:
 
     void handleClient(int fd) {
         std::string buffer;
+        bool authenticated = false;
         char chunk[4096];
         while (running_.load()) {
             struct pollfd pfd { fd, POLLIN, 0 };
@@ -319,6 +362,11 @@ private:
                 const std::string line = buffer.substr(0, newline);
                 buffer.erase(0, newline + 1);
                 if (!line.empty()) {
+                    if (!authenticated) {
+                        if (!checkAuth(fd, line)) return;
+                        authenticated = true;
+                        continue;
+                    }
                     const std::string response = process(fd, line);
                     if (!response.empty()) sendAll(fd, response);
                 }
@@ -328,6 +376,7 @@ private:
 
     void handleWorker(int fd) {
         std::string buffer;
+        bool authenticated = false;
         char chunk[4096];
         while (running_.load()) {
             struct pollfd pfd { fd, POLLIN, 0 };
@@ -349,6 +398,12 @@ private:
                 const std::string line = buffer.substr(0, newline);
                 buffer.erase(0, newline + 1);
                 if (line.empty()) continue;
+
+                if (!authenticated) {
+                    if (!checkAuth(fd, line)) return;
+                    authenticated = true;
+                    continue;
+                }
 
                 long id = 0;
                 std::string channel;
@@ -578,6 +633,7 @@ private:
     int workerFd_ = -1;
     std::atomic<int> workerClientFd_ { -1 };
 
+    std::string authToken_;
     std::unordered_map<std::string, Handler> handlers_;
     std::mutex handlersMutex_;
     std::vector<std::thread> clients_;

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <signal.h>
+#include <spawn.h>
 #include <pwd.h>
 #include <iostream>
 #include <fstream>
@@ -16,11 +17,43 @@
 #include <stdexcept>
 #include <thread>
 #include <chrono>
+#include <vector>
 
 #include "cli.hpp"
 #include "ipc.hpp"
 
 namespace fs = std::filesystem;
+
+extern char** environ;
+
+static std::string RandomHex(size_t byteCount) {
+    std::string result;
+    unsigned char bytes[32] = {};
+    std::ifstream random("/dev/urandom", std::ios::binary);
+    if (random.is_open() && byteCount <= sizeof(bytes)) {
+        random.read(reinterpret_cast<char*>(bytes), byteCount);
+    }
+    static const char* hex = "0123456789abcdef";
+    for (size_t i = 0; i < byteCount; ++i) {
+        result += hex[(bytes[i] >> 4) & 0xF];
+        result += hex[bytes[i] & 0xF];
+    }
+    return result;
+}
+
+static std::string FindExecutable(const std::string& name) {
+    const char* pathEnv = std::getenv("PATH");
+    std::stringstream paths(pathEnv ? pathEnv : "");
+    std::string directory;
+    while (std::getline(paths, directory, ':')) {
+        if (directory.empty()) continue;
+        const fs::path candidate = fs::path(directory) / name;
+        if (fs::exists(candidate) && access(candidate.c_str(), X_OK) == 0) {
+            return candidate.string();
+        }
+    }
+    return name;
+}
 
 struct AppConfig {
     std::string name = "Newt.js";
@@ -268,7 +301,10 @@ int main(int argc, char* argv[]) {
     }
 
     const pid_t mainPid = getpid();
-    IpcServer ipc("/tmp/newt-ipc-" + std::to_string(mainPid) + ".sock");
+    const std::string ipcToken = RandomHex(16);
+    IpcServer ipc;
+    ipc.setAuthToken(ipcToken);
+    setenv("NEWT_IPC_TOKEN", ipcToken.c_str(), 1);
     if (nodeMode) ipc.enableWorker();
 
     ipc.setHandler("ping", [](const std::string&) {
@@ -351,12 +387,13 @@ int main(int argc, char* argv[]) {
 
     ipc.setHandler("shell:openExternal", [](const std::string& url) {
         if (url.empty()) throw std::runtime_error("Empty URL");
-        const pid_t child = fork();
-        if (child == 0) {
-            execlp("xdg-open", "xdg-open", url.c_str(), (char*)NULL);
-            _exit(127);
+        const std::string opener = FindExecutable("xdg-open");
+        char* args[] = { const_cast<char*>("xdg-open"),
+                         const_cast<char*>(url.c_str()), nullptr };
+        pid_t child = -1;
+        if (posix_spawn(&child, opener.c_str(), nullptr, nullptr, args, environ) != 0) {
+            throw std::runtime_error("posix_spawn failed for xdg-open");
         }
-        if (child < 0) throw std::runtime_error("fork() failed");
         int status = 0;
         waitpid(child, &status, 0);
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
@@ -418,14 +455,13 @@ int main(int argc, char* argv[]) {
         if (const char* existing = getenv("NODE_PATH")) {
             nodePath += ":" + std::string(existing);
         }
-        nodePid = fork();
-        if (nodePid == 0) {
-            setenv("NODE_PATH", nodePath.c_str(), 1);
-            execlp("node", "node", nodeEntry.c_str(), (char*)NULL);
-            perror("execlp(node)");
-            _exit(127);
-        } else if (nodePid < 0) {
-            perror("fork(node)");
+        setenv("NODE_PATH", nodePath.c_str(), 1);
+        const std::string nodeBinary = FindExecutable("node");
+        char* nodeArgs[] = { const_cast<char*>("node"),
+                             const_cast<char*>(nodeEntry.c_str()), nullptr };
+        if (posix_spawn(&nodePid, nodeBinary.c_str(), nullptr, nullptr,
+                        nodeArgs, environ) != 0) {
+            perror("posix_spawn(node)");
             ipc.stop();
             return 1;
         }
@@ -478,7 +514,23 @@ int main(int argc, char* argv[]) {
                   << cfg.width << "x" << cfg.height << std::endl;
     }
 
-    const char* profile = "/tmp/newt-profile";
+    const char* home = std::getenv("HOME");
+    if (!home || !*home) {
+        if (const passwd* pw = getpwuid(getuid())) home = pw->pw_dir;
+    }
+    const std::string homeDir = home ? home : "/tmp";
+    const newt_cli::PackageInfo packageInfo =
+        newt_cli::ReadPackageJson(projectRoot / "package.json");
+    std::string profileSlug = "default";
+    if (!packageInfo.name.empty()) {
+        profileSlug = newt_cli::Sanitize(packageInfo.name);
+    } else if (!appDir.empty()) {
+        profileSlug = newt_cli::Sanitize(cfg.name);
+    }
+    const fs::path profileDir = fs::path(homeDir) / ".config" / "newt" /
+                                "profiles" / profileSlug;
+    const std::string profile = profileDir.string();
+
     const fs::path iconPath = ResolveIcon(cfg.icon, appDir, shellAppDir);
     setenv("NEWT_WIN_ICON", iconPath.string().c_str(), 1);
     WriteDesktopFile(iconPath, fullBinPath);
@@ -491,20 +543,19 @@ int main(int argc, char* argv[]) {
         std::cout << "[NewtJS] Loading welcome screen..." << std::endl;
     }
 
-    pid_t geckoPid = fork();
-    if (geckoPid == 0) {
-        setenv("LD_LIBRARY_PATH", geckoDir, 1);
-        if (getenv("NEWT_DEBUG")) {
-            execl(geckoBin, geckoBin, "-app", appIni, "-profile", profile,
-                  "-no-remote", "-jsconsole", (char*)NULL);
-        } else {
-            execl(geckoBin, geckoBin, "-app", appIni, "-profile", profile,
-                  "-no-remote", (char*)NULL);
-        }
-        perror("execl");
-        _exit(127);
-    } else if (geckoPid < 0) {
-        perror("fork(gecko)");
+    setenv("LD_LIBRARY_PATH", geckoDir, 1);
+    std::vector<std::string> geckoArgs = {
+        geckoBin, "-app", appIni, "-profile", profile, "-no-remote"
+    };
+    if (getenv("NEWT_DEBUG")) geckoArgs.push_back("-jsconsole");
+    std::vector<char*> geckoArgv;
+    for (std::string& arg : geckoArgs) geckoArgv.push_back(const_cast<char*>(arg.c_str()));
+    geckoArgv.push_back(nullptr);
+
+    pid_t geckoPid = -1;
+    if (posix_spawn(&geckoPid, geckoBin, nullptr, nullptr,
+                    geckoArgv.data(), environ) != 0) {
+        perror("posix_spawn(gecko)");
         if (nodePid > 0) { kill(nodePid, SIGTERM); waitpid(nodePid, nullptr, 0); }
         ipc.stop();
         return 1;

@@ -52,6 +52,69 @@ export class BrowserWindow {
   emit(event: string, ...args: unknown[]): boolean;
 }
 
+/**
+ * Event names dispatched by `<newt-webview>`.
+ */
+export type NewtWebViewEventName =
+  | 'did-start-loading'
+  | 'did-finish-load'
+  | 'did-navigate'
+  | 'page-title-updated';
+
+/**
+ * Native embedded browser rendered by a real Gecko
+ * `<browser type="content" maychangeremoteness="true">` element.
+ *
+ * The element is upgraded automatically by the Newt.js chrome bridge, so it
+ * can be used directly from any app page:
+ *
+ * ```html
+ * <newt-webview src="https://example.com" style="width: 100%; height: 100%"></newt-webview>
+ * ```
+ *
+ * The bridge keeps the native browser aligned with the element using
+ * `ResizeObserver` and `MutationObserver`, and hides it when the element is
+ * `hidden` or `display: none` (useful for tabbed interfaces).
+ */
+export interface NewtWebViewElement extends HTMLElement {
+  useragent: string;
+  /** Current document URL. Reading returns the last committed URL. */
+  readonly url: string;
+  /** Current document title, updated from Gecko. */
+  readonly title: string;
+  /** Whether the embedded browser can navigate backwards. */
+  readonly canGoBack: boolean;
+  /** Whether the embedded browser can navigate forwards. */
+  readonly canGoForward: boolean;
+
+  /** Initial/current source URL. Setting it navigates the webview. */
+  src: string;
+
+  /** Navigate the embedded browser to `url` (http, https, file, about...). */
+  loadURL(url: string): void;
+  goBack(): void;
+  goForward(): void;
+  reload(): void;
+  stop(): void;
+
+  addEventListener(
+    type: NewtWebViewEventName,
+    listener: (event: Event) => void,
+    options?: boolean | AddEventListenerOptions
+  ): void;
+  removeEventListener(
+    type: NewtWebViewEventName,
+    listener: (event: Event) => void,
+    options?: boolean | EventListenerOptions
+  ): void;
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'newt-webview': NewtWebViewElement;
+  }
+}
+
 export interface IpcMainEvent {
   sender: null;
   reply(channel: string, value: unknown): void;

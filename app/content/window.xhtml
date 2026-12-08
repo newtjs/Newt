@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
-<?csp default-src chrome: resource: file:; script-src chrome:; style-src chrome: resource: file:; img-src chrome: resource: file: data:; connect-src chrome: resource: file:; ?>
+<?csp default-src chrome: resource: file: http: https:; script-src chrome: resource: file: 'unsafe-inline' 'unsafe-eval'; style-src chrome: resource: file: http: https: 'unsafe-inline'; img-src chrome: resource: file: data: http: https:; connect-src chrome: resource: file: http: https:; ?>
 <window id="newt-window"
         title="Newt.js"
         windowtype="newt:main"
@@ -12,13 +12,19 @@
 
   <script type="application/javascript" src="chrome://newt/content/window.js" />
 
-  <vbox id="root" flex="1" style="margin: 0; padding: 0;">
-    
+  <stack id="content-stack" flex="1">
+
     <browser id="webview"
              type="content"
              primary="true"
+             remote="false"
+             maychangeremoteness="false"
              flex="1"
              src="about:blank"
              style="border: none; width: 100%; height: 100%;" />
-  </vbox>
+
+    <vbox id="newt-webview-layer"
+          style="position: relative; overflow: hidden;" />
+
+  </stack>
 </window>

@@ -1,0 +1,12 @@
+{
+  "gecko": {
+    "repo": "newtjs/Newt-Runtime",
+    "tag": "v161.0.1-gecko",
+    "asset": "newt-runtime-linux-x64.tar.gz",
+    "sha256": ""
+  },
+  "core": {
+    "repo": "newtjs/Newt",
+    "asset": "newt-linux-x64.tar.gz"
+  }
+}

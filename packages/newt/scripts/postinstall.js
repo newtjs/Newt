@@ -5,9 +5,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
-const root = path.resolve(__dirname, '..', '..', '..');
+const packagedConfig = path.join(__dirname, '..', 'runtime.json');
+const repoConfig = path.join(__dirname, '..', '..', '..', 'runtime.json');
+const configPath = fs.existsSync(packagedConfig) ? packagedConfig : repoConfig;
 const runtimeDir = path.join(__dirname, '..', 'runtime');
-const configPath = path.join(root, 'runtime.json');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 
 function releaseUrl(repo, tag, asset) {
@@ -96,6 +97,11 @@ async function installCore() {
   if (!(await download(url, archive))) return;
   if (!extract(archive, runtimeDir)) {
     throw new Error('[newt] failed to extract core runtime');
+  }
+  const extractedBinary = path.join(runtimeDir, 'newt');
+  if (fs.existsSync(extractedBinary) && !fs.existsSync(binary)) {
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.renameSync(extractedBinary, binary);
   }
   fs.chmodSync(binary, 0o755);
   fs.rmSync(archive, { force: true });

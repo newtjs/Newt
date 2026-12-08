@@ -10,5 +10,14 @@
   "scripts": {
     "postinstall": "node ./scripts/postinstall.js"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "files": [
+    "bin",
+    "scripts",
+    "index.js",
+    "index.d.ts",
+    "runtime.json",
+    "LICENSE",
+    "NOTICE"
+  ]
 }

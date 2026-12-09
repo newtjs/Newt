@@ -1,15 +1,25 @@
+dump("[NewtJS-PARSE] window.js parsing started\n");
 
+dump("[NewtJS-PARSE] About to start IIFE\n");
 
 (function () {
   "use strict";
+
+  dump("[NewtJS-IIFE] IIFE started\n");
 
   const Cc = Components.classes;
   const Ci = Components.interfaces;
   const Cu = Components.utils;
 
+  dump("[NewtJS-IIFE] Components loaded\n");
+
   function log(message) {
     dump("[NewtJS] " + message + "\n");
   }
+
+  dump("[NewtJS-IIFE] log function defined\n");
+
+  let preloadState = "";
 
   function getEnv(name, fallback) {
     try {
@@ -24,7 +34,6 @@
     }
   }
 
-  
   function applyWindowConfig() {
     const customUA = getEnv("NEWT_USER_AGENT", "");
     if (customUA) {
@@ -61,7 +70,6 @@
     }
   }
 
-  
   function getAppURL() {
     const appDir = getEnv("NEWT_APP_DIR", "");
     if (!appDir) return null;
@@ -103,33 +111,121 @@
     const appURL = getAppURL();
     const url = externalURL || appURL || getWelcomeURL();
     log("Loading " + (externalURL ? "URL: " : (appURL ? "app: " : "welcome: ")) + url);
+    log("webview element found, isRemoteBrowser=" + webview.isRemoteBrowser);
     webview.setAttribute("src", url);
+    log("src set to " + url);
 
-    // Keep the app's own UI document accessible: install the <newt-webview>
-    // Install the <newt-webview> bridge once the committed document is
-    // resource://newt-app/... (not the initial about:blank).  In multiprocess
-    // (e10s) the browser's contentWindow becomes null after remote navigation,
-    // so we listen for the document commit via a progress listener and fall
-    // back to polling while contentWindow is still alive.
     installWebViewComponentOnReady(webview);
   }
 
   function installWebViewComponentOnReady(webview) {
     let done = false;
-    const listener = {
+    let initPending = false;
+    let lastInitURL = "";
+    let retryRound = 0;
+    let progressListener = null;
+    const readyEvents = ["XULFrameLoaderCreated", "remote-browser-shown"];
+
+    function removeProgressListener() {
+      try {
+        if (progressListener) webview.removeProgressListener(progressListener);
+      } catch (e) {}
+      progressListener = null;
+      readyEvents.forEach(function (name) {
+        try { webview.removeEventListener(name, onHostReady, true); } catch (e) {}
+      });
+    }
+
+    function sendInitForCurrentDocument(reason, uri) {
+      if (done || initPending) return;
+      const currentURL = uri || (function () {
+        try { return String(webview.currentURI && webview.currentURI.spec || ""); }
+        catch (e) { return ""; }
+      })();
+      if (!currentURL || currentURL === "about:blank" ||
+          currentURL.indexOf("resource://newt-app/") !== 0) return;
+
+      const hostEntry = hostBridges.get(webview);
+      if (!hostEntry) {
+        log("Cannot initialize app document: host bridge entry missing url=" + currentURL);
+        return;
+      }
+
+      if (lastInitURL !== currentURL) retryRound = 0;
+      initPending = true;
+      lastInitURL = currentURL;
+      logProcessSnapshot(webview, "INIT SEND " + reason + " round=" + retryRound);
+
+      sendFrameMessageWithRetry(hostEntry, "newt:init", {
+        preloadState: preloadState || "",
+        reason: reason,
+        committedURL: currentURL
+      }, {
+        label: "newt:init " + reason,
+        delays: [50, 100, 200, 350, 500, 750, 1000, 1500],
+        onComplete: function (sent, detail) {
+          initPending = false;
+          if (sent) {
+            done = true;
+            log("App document init message accepted; hostId=" + hostEntry.id +
+                " url=" + currentURL + " attempts=" + detail.attempts);
+            removeProgressListener();
+            installWebViewComponent(webview);
+          } else {
+            log("App document init message still unavailable; hostId=" + hostEntry.id +
+                " url=" + currentURL + " attempts=" + detail.attempts +
+                " retryRound=" + retryRound);
+            // A frame-loader event is not guaranteed after every failed send.
+            // Run a small number of additional bounded retry rounds so a
+            // transient uninitialized MessageManager can recover on its own.
+            if (!done && retryRound < 2) {
+              retryRound++;
+              const nextRound = retryRound;
+              setTimeout(function () {
+                if (!done && !initPending && lastInitURL === currentURL) {
+                  sendInitForCurrentDocument("retry-round-" + nextRound, currentURL);
+                }
+              }, 250 * nextRound);
+            } else if (retryRound >= 2) {
+              log("App document init retry rounds exhausted hostId=" + hostEntry.id +
+                  " url=" + currentURL);
+            }
+          }
+        }
+      });
+    }
+
+    function onHostReady(event) {
+      if (done) return;
+      const eventType = event && event.type ? event.type : "host-ready";
+      let uri = "";
+      try { uri = String(webview.currentURI && webview.currentURI.spec || ""); } catch (e) {}
+      log("Host frame event=" + eventType + " uri=" + uri);
+      logProcessSnapshot(webview, "EVENT " + eventType);
+      sendInitForCurrentDocument("browser-event-" + eventType, uri);
+    }
+
+    progressListener = {
       QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
       onStateChange(aProgress, aRequest, aFlags, aStatus) {
-        if (done) return;
-        if (!(aFlags & Ci.nsIWebProgressListener.STATE_STOP)) return;
+        if (done || !(aFlags & Ci.nsIWebProgressListener.STATE_STOP)) return;
         let uri = "";
         try {
           uri = webview.currentURI ? String(webview.currentURI.spec) : "";
-        } catch (e) {}
+        } catch (e) { log("currentURI error: " + e); }
+        log("installWebViewComponentOnReady STATE_STOP uri=" + uri);
+        logProcessSnapshot(webview, "STATE_STOP");
         if (!uri || uri === "about:blank") return;
+
+        if (uri.indexOf("resource://newt-app/") === 0) {
+          sendInitForCurrentDocument("parent-state-stop", uri);
+          return;
+        }
+
+        // Non-app documents are not eligible for the privileged page bridge.
+        // Keep the host listeners installed, but stop waiting for this document.
         done = true;
-        try {
-          webview.removeProgressListener(listener);
-        } catch (e) {}
+        removeProgressListener();
         installWebViewComponent(webview);
       },
       onProgressChange: function () {},
@@ -139,19 +235,82 @@
       onLinkIconChange: function () {},
       onContentBlockingEvent: function () {}
     };
+
     try {
-      webview.addProgressListener(listener, Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT);
+      webview.addProgressListener(progressListener, Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT);
+      log("installWebViewComponentOnReady progress listener added");
     } catch (e) {
       log("Could not add progress listener: " + e);
     }
+
+    readyEvents.forEach(function (name) {
+      try { webview.addEventListener(name, onHostReady, true); }
+      catch (e) { log("Could not listen for " + name + ": " + e); }
+    });
+
+    // Fallback retries are bounded. A failed send does not mark the listener
+    // complete; the browser-ready events or this fallback may try again.
+    setTimeout(function () {
+      if (done) return;
+      log("installWebViewComponentOnReady timeout fallback");
+      logProcessSnapshot(webview, "TIMEOUT FALLBACK");
+      sendInitForCurrentDocument("timeout-fallback");
+      installWebViewComponent(webview);
+    }, 3000);
   }
 
-  
+  // ============================================================
+  // IPC (Node.js main process communication)
+  // ============================================================
 
   let ipcOutput = null;
   let ipcBuffer = "";
   let nextRequestId = 1;
   const pendingRequests = new Map();
+  const ipcHandlers = new Map();
+
+  function decodeArgs(raw) {
+    if (!raw) return [];
+    const decoded = decodePayload(raw);
+    return Array.isArray(decoded) ? decoded : [decoded];
+  }
+
+  function sendIpcResponse(id, channel, result, error) {
+    const payload = JSON.stringify({
+      id: id,
+      channel: channel,
+      ok: error === undefined,
+      result: error === undefined ? encodePayload(result) : undefined,
+      error: error || undefined
+    }) + "\n";
+    if (ipcOutput) {
+      try {
+        ipcOutput.write(payload, payload.length);
+        ipcOutput.flush();
+      } catch (e) {
+        log("IPC send error: " + e);
+      }
+    }
+  }
+
+  async function handleIpcRequest(message) {
+    const { id, channel, data } = message;
+    try {
+      const handler = ipcHandlers.get(channel);
+      if (!handler) throw new Error('No ipcMain handler for "' + channel + '"');
+      const args = decodeArgs(data);
+      const event = {
+        sender: null,
+        reply: function (channelName, value) {
+          sendIpcResponse(id, channelName, value);
+        }
+      };
+      const result = await handler(event, ...args);
+      sendIpcResponse(id, null, result);
+    } catch (error) {
+      sendIpcResponse(id, null, null, String(error && error.message ? error.message : error));
+    }
+  }
 
   function handleIpcResponse(line) {
     let response;
@@ -163,15 +322,66 @@
     }
 
     const pending = pendingRequests.get(response.id);
-    if (!pending) return;
-    pendingRequests.delete(response.id);
 
-    if (response.ok) {
-      pending.resolve(response.result);
-    } else {
-      pending.reject(response.error || "IPC request failed");
+    if (response.ok !== undefined) {
+      if (!pending) return;
+      pendingRequests.delete(response.id);
+      if (response.ok) {
+        pending.resolve(response.result);
+      } else {
+        pending.reject(response.error || "IPC request failed");
+      }
+      return;
+    }
+
+    if (response.channel && typeof response.channel === "string") {
+      handleIpcRequest(response);
+      return;
     }
   }
+
+  // IPC handlers for main process communication.
+  // Prefer the first <newt-webview>; fall back to the host browser only when
+  // the page has not created any child webview yet.
+  ipcHandlers.set("nav:go", async function (event, url) {
+    let target = String(url || "").trim();
+    if (target && !/^[a-z][a-z0-9+.-]*:/i.test(target)) target = "https://" + target;
+    if (!target) return true;
+    const entry = getPrimaryWebView();
+    if (!entry) throw new Error("No webview available");
+    return invokeWebView(entry.id, "loadURL", target);
+  });
+
+  ipcHandlers.set("nav:back", async function () {
+    const entry = getPrimaryWebView();
+    if (!entry) throw new Error("No webview available");
+    return invokeWebView(entry.id, "goBack", "");
+  });
+
+  ipcHandlers.set("nav:forward", async function () {
+    const entry = getPrimaryWebView();
+    if (!entry) throw new Error("No webview available");
+    return invokeWebView(entry.id, "goForward", "");
+  });
+
+  ipcHandlers.set("nav:reload", async function () {
+    const entry = getPrimaryWebView();
+    if (!entry) throw new Error("No webview available");
+    return invokeWebView(entry.id, "reload", "");
+  });
+
+  ipcHandlers.set("nav:tab", async function () {
+    return true;
+  });
+
+  ipcHandlers.set("nav:bounds", async function (event, bounds) {
+    newtWebViews.forEach(function (entry) {
+      if (!entry.isHost) {
+        updateWebViewGeometry(entry.id, bounds.x, bounds.y, bounds.width, bounds.height, true);
+      }
+    });
+    return true;
+  });
 
   function initIpc() {
     const socketPath = getEnv("NEWT_IPC_SOCKET", "");
@@ -200,7 +410,7 @@
       const input = transport.openInputStream(0, -1, 0);
 
       const pump = Cc["@mozilla.org/network/input-stream-pump;1"]
-                     .createInstance(Ci.nsIInputStreamPump);
+                       .createInstance(Ci.nsIInputStreamPump);
       pump.init(input, 0, 0, true);
 
       const listener = {
@@ -237,7 +447,6 @@
     }
   }
 
-  
   function sendIpcRequest(channel, data) {
     return new Promise(function (resolve, reject) {
       if (!ipcOutput) {
@@ -262,7 +471,6 @@
     });
   }
 
-  
   function invokeFromContent(scope) {
     return function (channel, data) {
       return new scope.Promise(function (resolve, reject) {
@@ -279,7 +487,6 @@
     };
   }
 
-  
   function exportNative(scope, target, name, channel, mapper) {
     Cu.exportFunction(function () {
       const args = Array.from(arguments);
@@ -298,7 +505,10 @@
     }, target, { defineAs: name });
   }
 
-  
+  // ============================================================
+  // Payload encoding/decoding
+  // ============================================================
+
   const PAYLOAD_TAG = "__newtPayload__";
   const BYTES_TAG = "__newtBytes__";
 
@@ -451,474 +661,284 @@
     sendIpcRequest("newt:rendererReady", "").catch(function () {});
   }
 
+  // ============================================================
+  // Native views (WebContentsView) - use native browser directly
+  // ============================================================
+
+  const nativeViews = new Map();
+
+  function emitViewEvent(id, event, extra) {
+    try {
+      sendIpcRequest("newt:viewEvent", JSON.stringify(Object.assign({ id: id, event: event }, extra || {}))).catch(function () {});
+    } catch (e) {}
+  }
+
+  function applyViewBounds(browser, bounds) {
+    if (!bounds) return;
+    if (typeof bounds.x === "number") browser.style.left = Math.round(bounds.x) + "px";
+    if (typeof bounds.y === "number") browser.style.top = Math.round(bounds.y) + "px";
+    if (typeof bounds.width === "number") browser.style.width = Math.max(0, Math.round(bounds.width)) + "px";
+    if (typeof bounds.height === "number") browser.style.height = Math.max(0, Math.round(bounds.height)) + "px";
+  }
+
+  function applyViewVisible(browser, visible, bounds) {
+    const w = bounds ? (Number(bounds.width) || 0) : parseFloat(browser.style.width || "0");
+    const h = bounds ? (Number(bounds.height) || 0) : parseFloat(browser.style.height || "0");
+    const show = !!visible && w > 0 && h > 0;
+    browser.style.display = show ? "flex" : "none";
+    browser.hidden = !show;
+  }
+
+  function createNativeView(action) {
+    const id = Number(action.id);
+    const key = nodeViewKey(id);
+    if (!key || nativeViews.has(key)) return;
+    const layer = document.getElementById("newt-webview-layer") || document.documentElement;
+    const browser = document.createXULElement("browser");
+    browser.setAttribute("type", "content");
+    browser.setAttribute("remote", "true");
+    browser.setAttribute("maychangeremoteness", "true");
+    browser.setAttribute("src", "about:blank");
+    browser.style.position = "absolute";
+    browser.style.zIndex = "10";
+    browser.style.border = "0";
+    browser.style.backgroundColor = "#1C1815";
+    browser.style.pointerEvents = "auto";
+
+    if (typeof action.userAgent === "string" && action.userAgent) {
+      try { browser.customUserAgent = action.userAgent; } catch (e) {}
+    }
+
+    const entry = {
+      id: id,
+      key: key,
+      kind: "node",
+      browser: browser,
+      bounds: action.bounds || { x: 0, y: 0, width: 0, height: 0 },
+      visible: action.visible !== false
+    };
+    applyViewBounds(browser, entry.bounds);
+    applyViewVisible(browser, entry.visible, entry.bounds);
+    layer.appendChild(browser);
+    nativeViews.set(key, entry);
+    log("Created native view key=" + key + " id=" + id);
+
+    const listener = {
+      QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
+      onStateChange(aProgress, aRequest, aFlags, aStatus) {
+        let url = "";
+        let title = "";
+        try { url = browser.currentURI ? String(browser.currentURI.spec) : ""; } catch (e) {}
+        try { title = browser.contentTitle || ""; } catch (e) {}
+        const state = {
+          url: url,
+          title: title,
+          canGoBack: !!browser.canGoBack,
+          canGoForward: !!browser.canGoForward
+        };
+        if (aFlags & Ci.nsIWebProgressListener.STATE_START) {
+          emitViewEvent(id, "did-start-loading", state);
+        }
+        if (aFlags & Ci.nsIWebProgressListener.STATE_STOP) {
+          emitViewEvent(id, "did-finish-load", state);
+        }
+      },
+      onLocationChange(aProgress, aRequest, aLocation) {
+        let url = "";
+        try { url = aLocation ? String(aLocation.spec) : (browser.currentURI ? String(browser.currentURI.spec) : ""); } catch (e) {}
+        if (!url || url === "about:blank") return;
+        emitViewEvent(id, "did-navigate", {
+          url: url,
+          title: browser.contentTitle || "",
+          canGoBack: !!browser.canGoBack,
+          canGoForward: !!browser.canGoForward
+        });
+      },
+      onProgressChange() {},
+      onStatusChange() {},
+      onSecurityChange() {},
+      onLinkIconChange() {},
+      onContentBlockingEvent() {}
+    };
+    try {
+      browser.addProgressListener(listener, Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT | Ci.nsIWebProgress.NOTIFY_LOCATION);
+    } catch (e) {
+      log("nativeView addProgressListener failed: " + e);
+    }
+
+    browser.addEventListener("DOMTitleChanged", function () {
+      let title = "";
+      try { title = browser.contentTitle || ""; } catch (e) {}
+      emitViewEvent(id, "page-title-updated", { title: title });
+    });
+  }
+
+  function handleWindowAction(action) {
+    log("handleWindowAction: " + action.action + (action.id ? " id=" + action.id : "") +
+        (String(action.action || "").indexOf("view:") === 0 && action.id
+          ? " key=" + nodeViewKey(action.id) : ""));
+    switch (action.action) {
+      case "setTitle":
+        document.documentElement.setAttribute("title", String(action.value));
+        try { window.title = String(action.value); } catch (e) {  }
+        break;
+      case "minimize": try { window.minimize(); } catch (e) {  } break;
+      case "maximize": try { window.maximize(); } catch (e) {  } break;
+      case "close": try { window.close(); } catch (e) {  } break;
+      case "app:setUserAgentFallback":
+        if (typeof action.userAgent === "string" && action.userAgent) {
+          try { Services.prefs.setStringPref("general.useragent.override", action.userAgent); } catch (e) {}
+        }
+        break;
+      case "view:create":
+        createNativeView(action);
+        break;
+      case "view:setBounds": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry) {
+          entry.bounds = action.bounds || entry.bounds;
+          applyViewBounds(entry.browser, entry.bounds);
+          applyViewVisible(entry.browser, entry.visible, entry.bounds);
+        }
+        break;
+      }
+      case "view:setVisible": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry) {
+          entry.visible = !!action.visible;
+          applyViewVisible(entry.browser, entry.visible, entry.bounds);
+        }
+        break;
+      }
+      case "view:loadURL": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry && action.url) {
+          const urlStr = String(action.url);
+          const loadNow = function () {
+            try {
+              if (typeof entry.browser.fixupAndLoadURIString === "function") {
+                entry.browser.fixupAndLoadURIString(urlStr, {
+                  triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
+                });
+              } else {
+                entry.browser.setAttribute("src", urlStr);
+              }
+            } catch (e) {
+              log("view:loadURL failed: " + e);
+              try { entry.browser.setAttribute("src", urlStr); } catch (e2) {}
+            }
+          };
+          setTimeout(loadNow, 0);
+        }
+        break
+      }
+      case "view:goBack": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry) { try { if (entry.browser.canGoBack) entry.browser.goBack(); } catch (e) {} }
+        break;
+      }
+      case "view:goForward": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry) { try { if (entry.browser.canGoForward) entry.browser.goForward(); } catch (e) {} }
+        break;
+      }
+      case "view:reload": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry) { try { entry.browser.reload(); } catch (e) {} }
+        break;
+      }
+      case "view:stop": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry) { try { entry.browser.stop(); } catch (e) {} }
+        break;
+      }
+      case "view:setUserAgent": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry && typeof action.userAgent === "string") {
+          try { entry.browser.customUserAgent = action.userAgent; } catch (e) {}
+        }
+        break;
+      }
+      case "view:destroy": {
+        const entry = nativeViews.get(nodeViewKey(action.id));
+        if (entry) {
+          try { entry.browser.remove(); } catch (e) {}
+          nativeViews.delete(nodeViewKey(action.id));
+        }
+        break;
+      }
+      default: break;
+    }
+  }
+
   let actionPollStarted = false;
   function startActionPolling() {
     if (actionPollStarted) return;
     actionPollStarted = true;
-    setInterval(function () {
+    function pollNext() {
       sendIpcRequest("newt:takeWindowAction", "").then(function (raw) {
         if (!raw) return;
         let action;
         try { action = JSON.parse(raw); } catch (e) { return; }
-        switch (action.action) {
-          case "setTitle":
-            document.documentElement.setAttribute("title", String(action.value));
-            try { window.title = String(action.value); } catch (e) {  }
-            break;
-          case "minimize": try { window.minimize(); } catch (e) {  } break;
-          case "maximize": try { window.maximize(); } catch (e) {  } break;
-          case "close": try { window.close(); } catch (e) {  } break;
-          default: break;
-        }
+        handleWindowAction(action);
+        pollNext();
       }).catch(function () {});
-    }, 200);
+    }
+    setInterval(pollNext, 30);
   }
 
-  /*
-   * Preload injection.
-   *
-   * `resource://newt-app` documents live in the parent process, so the legacy
-   * `contentWindow.wrappedJSObject` path still works for them.  External
-   * (http/https) documents live in a remote content process where
-   * `browser.contentWindow` is null.  Those are handled by
-   * `chrome://newt/content/frame.js`, loaded into the browser's message
-   * manager, which rebuilds the exposed API inside the content process.
-   */
+  // ============================================================
+  // <newt-webview> Parent <-> Content bridge
+  // ============================================================
 
-  let preloadState = "";
-  let preloadStateBusy = false;
-  let preloadRetries = 0;
-  const frameBrowsers = new Set();
-
-  function broadcastFrameInstall() {
-    if (!preloadState) return;
-    frameBrowsers.forEach(function (browser) {
-      try {
-        browser.messageManager.sendAsyncMessage("newt:frameInstall",
-                                                 { state: preloadState });
-      } catch (e) { /* the browser may be gone */ }
-    });
-  }
-
-  function ensurePreloadState() {
-    if (preloadState || preloadStateBusy) return;
-    preloadStateBusy = true;
-    sendIpcRequest("newt:preloadState", "").then(function (state) {
-      preloadStateBusy = false;
-      if (typeof state === "string" && state) {
-        preloadState = state;
-        broadcastFrameInstall();
-        startActionPolling();
-        log("Preload API received (" + preloadState.length + " bytes)");
-        return;
-      }
-      if (preloadRetries++ < 200) {
-        setTimeout(ensurePreloadState, 50);
-      } else {
-        startActionPolling();
-      }
-    }).catch(function () {
-      preloadStateBusy = false;
-      if (preloadRetries++ < 200) {
-        setTimeout(ensurePreloadState, 50);
-      } else {
-        startActionPolling();
-      }
-    });
-  }
-
-  function setupFrameBridge(browser) {
-    if (!browser || browser.__newtFrameBridge) return;
-    browser.__newtFrameBridge = true;
-    frameBrowsers.add(browser);
-
-    log("setupFrameBridge called for browser");
-
-    let manager = null;
-    try { manager = browser.messageManager; } catch (e) { manager = null; }
-    if (!manager) return;
-
-    manager.addMessageListener("newt:frameGetState", function () {
-      return preloadState || "";
-    });
-
-    manager.addMessageListener("newt:frameRequest", function (message) {
-      const data = message.data || {};
-      if (data.channel === "newt:rendererReady") {
-        if (rendererReadySent) return;
-        rendererReadySent = true;
-      }
-      sendIpcRequest(data.channel, data.data).then(function (result) {
-        try {
-          manager.sendAsyncMessage("newt:frameCallResult",
-                                   { id: data.id, ok: true, result: result });
-        } catch (e) { /* document is gone */ }
-      }, function (error) {
-        try {
-          manager.sendAsyncMessage("newt:frameCallResult",
-                                   { id: data.id, ok: false,
-                                     error: String(error) });
-        } catch (e) { /* document is gone */ }
-      });
-    });
-
-    manager.addMessageListener("newt:webviewMessage", function (message) {
-      const data = message.data || {};
-      if (!data || !data.type) return;
-
-      switch (data.type) {
-        case "register":
-          if (data.element) {
-            // Register from frame script - we have the actual element reference
-            const id = registerWebView(data.element);
-            if (id >= 0) {
-              try {
-                manager.sendAsyncMessage("newt:webviewReply", { type: "registered", id: id });
-              } catch (e) {}
-              const entry = newtWebViews.get(id);
-              if (entry) {
-                const rect = entry.el.getBoundingClientRect();
-                updateWebViewGeometry(id, rect.left, rect.top,
-                                      rect.width, rect.height, true);
-              }
-            }
-          } else {
-            // Register from frame script (no element reference available cross-process)
-            // Create a child browser and track it in newtWebViews with el: null
-            const id = data.id || (++newtWebViewSeq);
-            const layer = document.getElementById("newt-webview-layer");
-            if (layer) {
-              const browser = document.createXULElement("browser");
-              browser.setAttribute("type", "content");
-              browser.setAttribute("maychangeremoteness", "true");
-              browser.setAttribute("flex", "1");
-              browser.setAttribute("src", "about:blank");
-              browser.setAttribute("style",
-                "position: absolute; border: 0; background: #ffffff; display: none;");
-              layer.appendChild(browser);
-
-              const entry = {
-                id: id,
-                el: null,
-                browser: browser,
-                visible: false
-              };
-              newtWebViews.set(id, entry);
-              wireWebViewBrowser(entry);
-              updateWebViewState(entry);
-
-              // Apply initial geometry if provided
-              if (typeof data.left === "number" && typeof data.top === "number" &&
-                  typeof data.width === "number" && typeof data.height === "number") {
-                updateWebViewGeometry(id, data.left, data.top, data.width, data.height, data.visible);
-              }
-            }
-            try {
-              manager.sendAsyncMessage("newt:webviewReply", { type: "registered", id: id });
-            } catch (e) {}
-          }
-          break;
-        case "unregister":
-          if (data.id !== undefined && data.id !== null) {
-            unregisterWebView(data.id);
-          }
-          break;
-        case "geometry":
-          if (data.id !== undefined && data.id !== null) {
-            updateWebViewGeometry(data.id, data.left, data.top,
-                                  data.width, data.height, data.visible);
-          }
-          break;
-        case "loadURL":
-          if (data.id !== undefined && data.id !== null && data.url) {
-            invokeWebView(data.id, "loadURL", data.url);
-          }
-          break;
-        case "goBack":
-          if (data.id !== undefined && data.id !== null) {
-            invokeWebView(data.id, "goBack", "");
-          }
-          break;
-        case "goForward":
-          if (data.id !== undefined && data.id !== null) {
-            invokeWebView(data.id, "goForward", "");
-          }
-          break;
-        case "reload":
-          if (data.id !== undefined && data.id !== null) {
-            invokeWebView(data.id, "reload", "");
-          }
-          break;
-        case "stop":
-          if (data.id !== undefined && data.id !== null) {
-            invokeWebView(data.id, "stop", "");
-          }
-          break;
-        case "rescan":
-          // The frame script wants us to rescan - just re-run registration for all
-          // <newt-webview> elements in that browser's document.
-          try {
-            const doc = browser.contentDocument;
-            if (doc) {
-              const nodes = doc.querySelectorAll("newt-webview");
-              for (let i = 0; i < nodes.length; i++) {
-                const el = nodes[i];
-                if (el.__newtWebViewId === undefined) {
-                  const id = registerWebView(el);
-                  if (id >= 0) {
-                    el.__newtWebViewId = id;
-                    const rect = el.getBoundingClientRect();
-                    updateWebViewGeometry(id, rect.left, rect.top,
-                                          rect.width, rect.height, true);
-                  }
-                }
-              }
-            }
-          } catch (e) { log("rescan failed: " + e); }
-          break;
-      }
-    });
-
-    try {
-      manager.loadFrameScript("chrome://newt/content/frame.js", true);
-      log("Frame script attached to browser");
-    } catch (e) {
-      log("Could not load frame script: " + e);
-    }
-
-    const childWebViews = new Map();
-
-    function sendWebViewEvent(id, event, extra) {
-      try {
-        manager.sendAsyncMessage("Newt:WebViewEvent", Object.assign({ id, event }, extra || {}));
-      } catch (e) {}
-    }
-
-    function ensureChildBrowser(id) {
-      if (childWebViews.has(id)) return childWebViews.get(id);
-      const layer = document.getElementById("newt-webview-layer") || document.documentElement;
-      const browser = document.createXULElement("browser");
-      browser.setAttribute("type", "content");
-      browser.setAttribute("remote", "false");
-      browser.setAttribute("maychangeremoteness", "false");
-      browser.setAttribute("src", "about:blank");
-      browser.style.position = "fixed";
-      browser.style.zIndex = "10";
-      browser.style.border = "0";
-      browser.style.backgroundColor = "#1C1815";
-      browser.style.display = "none";
-      layer.appendChild(browser);
-
-      const entry = { browser };
-      childWebViews.set(id, entry);
-
-      const listener = {
-        QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
-        onStateChange(aProgress, aRequest, aFlags, aStatus) {
-          if (aFlags & Ci.nsIWebProgressListener.STATE_STOP) {
-            let url = "";
-            let title = "";
-            try { url = browser.currentURI ? String(browser.currentURI.spec) : ""; } catch (e) {}
-            try { title = browser.contentTitle || ""; } catch (e) {}
-            sendWebViewEvent(id, "state", {
-              url,
-              title,
-              canGoBack: !!browser.canGoBack,
-              canGoForward: !!browser.canGoForward
-            });
-            if (url && url !== "about:blank") {
-              sendWebViewEvent(id, "did-finish-load", { url, title });
-            }
-          }
-        },
-        onLocationChange(aProgress, aRequest, aLocation) {
-          let url = "";
-          try { url = aLocation ? String(aLocation.spec) : (browser.currentURI ? String(browser.currentURI.spec) : ""); } catch (e) {}
-          sendWebViewEvent(id, "state", {
-            url,
-            canGoBack: !!browser.canGoBack,
-            canGoForward: !!browser.canGoForward
-          });
-        },
-        onProgressChange() {},
-        onStatusChange() {},
-        onSecurityChange() {},
-        onLinkIconChange() {},
-        onContentBlockingEvent() {}
-      };
-      try {
-        browser.addProgressListener(listener, Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT | Ci.nsIWebProgress.NOTIFY_LOCATION);
-      } catch (e) {
-        log("child browser addProgressListener failed: " + e);
-      }
-
-      browser.addEventListener("DOMTitleChanged", function () {
-        let title = "";
-        try { title = browser.contentTitle || ""; } catch (e) {}
-        sendWebViewEvent(id, "state", { title });
-      });
-
-      return entry;
-    }
-
-    manager.addMessageListener("Newt:WebView", function (message) {
-      const data = message.data || {};
-      const id = data.id;
-      if (id === undefined || id === null) return;
-      const action = data.action;
-
-      if (action === "create" || action === "rect") {
-        const entry = ensureChildBrowser(id);
-        const b = entry.browser;
-        if (typeof data.userAgent === "string" && data.userAgent) {
-          try { b.customUserAgent = data.userAgent; } catch (e) {}
-        }
-        if (typeof data.left === "number") b.style.left = Math.round(data.left) + "px";
-        if (typeof data.top === "number") b.style.top = Math.round(data.top) + "px";
-        if (typeof data.width === "number") b.style.width = Math.max(0, Math.round(data.width)) + "px";
-        if (typeof data.height === "number") b.style.height = Math.max(0, Math.round(data.height)) + "px";
-        const visible = data.hidden === false && (data.width > 0 && data.height > 0);
-        b.style.display = visible ? "block" : "none";
-        b.hidden = !visible;
-        return;
-      }
-
-      const entry = childWebViews.get(id);
-      if (!entry) return;
-      const b = entry.browser;
-
-      if (action === "loadURL") {
-        const url = String(data.url || "");
-        if (!url) return;
-        try {
-          b.fixupAndLoadURIString(url, {
-            triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
-          });
-        } catch (e) {
-          log("fixupAndLoadURIString failed: " + e);
-          try { b.setAttribute("src", url); } catch (e2) {}
-        }
-      } else if (action === "goBack") {
-        try { if (b.canGoBack) b.goBack(); } catch (e) {}
-      } else if (action === "goForward") {
-        try { if (b.canGoForward) b.goForward(); } catch (e) {}
-      } else if (action === "reload") {
-        try { b.reload(); } catch (e) {}
-      } else if (action === "stop") {
-        try { b.stop(); } catch (e) {}
-      } else if (action === "destroy") {
-        try { b.remove(); } catch (e) {}
-        childWebViews.delete(id);
-      }
-    });
-  }
-
-  function injectBridge(webview) {
-    // Always load the frame script for the main browser so <newt-webview>
-    // elements in the app page get the bridge installed (even without a
-    // user-specified preload).
-    log("injectBridge called, NEWT_PRELOAD=" + getEnv("NEWT_PRELOAD", ""));
-    setupFrameBridge(webview);
-    ensurePreloadState();
-
-    if (getEnv("NEWT_PRELOAD", "")) {
-      return;
-    }
-
-    let contentWindow;
-    let scope;
-    try {
-      contentWindow = webview.contentWindow;
-      if (!contentWindow || !contentWindow.document) return;
-      
-
-      
-
-      scope = contentWindow.wrappedJSObject || contentWindow;
-      if (scope.__newtBridgeInjected) return;
-      scope.__newtBridgeInjected = true;
-    } catch (e) {
-      return;
-    }
-
-    try {
-      const api = Cu.cloneInto({}, scope);
-      Cu.exportFunction(invokeFromContent(scope), api,
-                        { defineAs: "invoke" });
-
-      const windowApi = Cu.cloneInto({}, scope);
-      Cu.exportFunction(function () {
-        try { window.minimize(); } catch (e) { log("minimize: " + e); }
-      }, windowApi, { defineAs: "minimize" });
-      Cu.exportFunction(function () {
-        try { window.maximize(); } catch (e) { log("maximize: " + e); }
-      }, windowApi, { defineAs: "maximize" });
-      Cu.exportFunction(function () {
-        try { window.close(); } catch (e) { log("close: " + e); }
-      }, windowApi, { defineAs: "close" });
-      Cu.exportFunction(function (title) {
-        const value = String(title);
-        document.documentElement.setAttribute("title", value);
-        try { window.title = value; } catch (e) {  }
-      }, windowApi, { defineAs: "setTitle" });
-
-      Object.defineProperty(api, "window", {
-        value: freezeDeep(windowApi),
-        configurable: false,
-        writable: false
-      });
-
-      const shellApi = Cu.cloneInto({}, scope);
-      exportNative(scope, shellApi, "openExternal", "shell:openExternal",
-                   args => String(args[0] || ""));
-
-      const dialogApi = Cu.cloneInto({}, scope);
-      exportNative(scope, dialogApi, "openFile", "dialog:openFile");
-      exportNative(scope, dialogApi, "saveFile", "dialog:saveFile");
-
-      const fsApi = Cu.cloneInto({}, scope);
-      exportNative(scope, fsApi, "readText", "fs:readText",
-                   args => String(args[0] || ""));
-      exportNative(scope, fsApi, "writeText", "fs:writeText",
-                   args => JSON.stringify([String(args[0] || ""),
-                                           String(args[1] || "")]));
-
-      for (const [name, ns] of [["shell", shellApi], ["dialog", dialogApi],
-                                ["fs", fsApi]]) {
-        Object.defineProperty(api, name, {
-          value: freezeDeep(ns),
-          configurable: false,
-          writable: false
-        });
-      }
-
-      scope.newt = api;
-
-      notifyRendererReady();
-      if (getEnv("NEWT_NODE_MODE", "")) startActionPolling();
-      log("Bridge injected into " + contentWindow.location.href);
-    } catch (e) {
-      log("IPC inject error: " + e);
-    }
-  }
-
-  /*
-   * <newt-webview>
-   *
-   * The app page (resource://newt-app) has no chrome privileges, so it cannot
-   * create XUL <browser> elements itself.  This bridge registers every
-   * <newt-webview> tag found in the app document, creates a real
-   * `<browser type="content" maychangeremoteness="true">` in the privileged
-   * overlay layer, keeps its geometry in sync and proxies the navigation API.
-   */
-
+  // newtWebViews stores the remote host browsers and DOM-created child
+  // browsers under host:<id> and dom:<id> keys. Node WebContentsView instances
+  // live separately in nativeViews under node:<id> keys.
   const newtWebViews = new Map();
-  let newtWebViewSeq = 0;
+  const hostBridges = new WeakMap();
+  const webViewElementMap = new Map();
+  const overlaySync = new WeakMap();
+  let hostBridgeSeq = 0;
+  let domWebViewSeq = 0;
+
+  function webViewElementKey(hostId, elementId) {
+    return String(hostId) + ":" + String(elementId);
+  }
+
+  // IDs coming from Node/WebContentsView and IDs belonging to DOM custom
+  // elements are deliberately kept in different namespaces. Keep the public
+  // numeric ID for the Node API, but never use it as a shared Map key.
+  function nodeViewKey(id) {
+    const numericId = Number(id);
+    return Number.isFinite(numericId) && numericId !== 0
+      ? "node:" + String(numericId)
+      : null;
+  }
+
+  function hostViewKey(id) {
+    const numericId = Number(id);
+    return Number.isFinite(numericId) && numericId > 0
+      ? "host:" + String(numericId)
+      : null;
+  }
+
+  function domViewKey(id) {
+    if (typeof id === "string" && id.indexOf("dom:") === 0) return id;
+    const numericId = Number(id);
+    return Number.isFinite(numericId) && numericId > 0
+      ? "dom:" + String(numericId)
+      : null;
+  }
+
+  function finiteNumber(value, fallback) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
+  }
 
   function webViewURL(entry) {
     try {
       const uri = entry.browser.currentURI;
-      return uri ? uri.spec : "";
+      return uri ? String(uri.spec) : "";
     } catch (e) {
       return "";
     }
@@ -926,14 +946,22 @@
 
   function webViewTitle(entry) {
     try {
-      return entry.browser.contentTitle || "";
+      return String(entry.browser.contentTitle || "");
     } catch (e) {
       return "";
     }
   }
 
   function webViewNavigation(entry) {
-    try { return entry.browser.webNavigation || null; } catch (e) { return null; }
+    try {
+      if (entry.browser.webNavigation) return entry.browser.webNavigation;
+    } catch (e) {}
+    try {
+      return entry.browser.QueryInterface(Ci.nsIInterfaceRequestor)
+        .getInterface(Ci.nsIWebNavigation);
+    } catch (e) {
+      return null;
+    }
   }
 
   function webViewCanGoBack(entry) {
@@ -946,50 +974,367 @@
     try { return !!(navigation && navigation.canGoForward); } catch (e) { return false; }
   }
 
+  function getWebViewState(entry) {
+    return {
+      url: webViewURL(entry),
+      title: webViewTitle(entry),
+      canGoBack: webViewCanGoBack(entry),
+      canGoForward: webViewCanGoForward(entry)
+    };
+  }
+
   function setWebViewAttribute(entry, name, value) {
-    try { entry.el.setAttribute(name, String(value)); } catch (e) { /* detached */ }
+    if (!entry || !entry.el) return;
+    try { entry.el.setAttribute(name, String(value)); } catch (e) { /* detached element */ }
   }
 
   function updateWebViewState(entry) {
-    setWebViewAttribute(entry, "data-url", webViewURL(entry));
-    setWebViewAttribute(entry, "data-title", webViewTitle(entry));
-    setWebViewAttribute(entry, "data-can-go-back",
-                        webViewCanGoBack(entry) ? "true" : "false");
-    setWebViewAttribute(entry, "data-can-go-forward",
-                        webViewCanGoForward(entry) ? "true" : "false");
+    const state = getWebViewState(entry);
+    if (entry && entry.el) {
+      setWebViewAttribute(entry, "data-url", state.url);
+      setWebViewAttribute(entry, "data-title", state.title);
+      setWebViewAttribute(entry, "data-can-go-back", state.canGoBack);
+      setWebViewAttribute(entry, "data-can-go-forward", state.canGoForward);
+    }
+    return state;
   }
 
-  function fireWebViewEvent(entry, type) {
+  function fireWebViewEvent(entry, type, detail) {
     if (!entry || !entry.el) return;
     try {
       const doc = entry.el.ownerDocument;
-      const event = doc.createEvent("CustomEvent");
-      event.initCustomEvent(type, false, false, null);
+      const event = new doc.defaultView.CustomEvent(type, {
+        bubbles: false,
+        cancelable: false,
+        detail: detail || getWebViewState(entry)
+      });
       entry.el.dispatchEvent(event);
     } catch (e) {
       log("webview event " + type + " failed: " + e);
     }
   }
 
+  function logProcessSnapshot(browser, stage) {
+    const info = {
+      stage: String(stage || "snapshot"),
+      uri: "",
+      browsingContextId: null,
+      osPid: null,
+      windowRemoteType: null,
+      managerRemoteType: null,
+      hasProcessMessageManager: false,
+      isRemoteBrowser: null
+    };
+
+    try { info.uri = String(browser.currentURI && browser.currentURI.spec || ""); } catch (e) {}
+    try { info.isRemoteBrowser = !!browser.isRemoteBrowser; } catch (e) {}
+
+    let manager = null;
+    try { manager = browser.messageManager; } catch (e) {}
+    try {
+      if (manager) {
+        info.managerRemoteType = String(manager.remoteType || "") || null;
+        info.hasProcessMessageManager = !!manager.processMessageManager;
+      }
+    } catch (e) {}
+
+    try {
+      const bc = browser.browsingContext;
+      if (bc) {
+        info.browsingContextId = Number(bc.id);
+        const wg = bc.currentWindowGlobal;
+        if (wg) {
+          try { info.osPid = Number(wg.osPid); } catch (e) {}
+          try { info.windowRemoteType = String(wg.remoteType || "") || null; } catch (e) {}
+        }
+      }
+    } catch (e) {}
+
+    log("[PROCESS] " + JSON.stringify(info));
+    return info;
+  }
+
+  function getCurrentHostManager(hostEntry) {
+    if (!hostEntry || !hostEntry.browser) return null;
+
+    let currentManager = null;
+    try { currentManager = hostEntry.browser.messageManager; } catch (e) {
+      log("Could not reacquire browser.messageManager for hostId=" + hostEntry.id + ": " + e);
+    }
+    if (!currentManager) return hostEntry.manager || null;
+
+    if (currentManager !== hostEntry.manager) {
+      log("Browser messageManager identity changed for hostId=" + hostEntry.id +
+          "; rebinding listeners and delayed frame script");
+      hostEntry.manager = currentManager;
+      setupRemoteBrowserListeners(currentManager, hostEntry.id);
+      if (hostEntry.frameScriptLoaded) {
+        try {
+          currentManager.loadFrameScript("resource://newt-frame/frame.js", true);
+          log("Delayed frame script loaded on replacement messageManager hostId=" + hostEntry.id);
+        } catch (e) {
+          log("Could not load frame script on replacement messageManager: " + e);
+        }
+      }
+    }
+
+    return currentManager;
+  }
+
+  function sendFrameMessage(hostEntry, name, data) {
+    if (!hostEntry) return false;
+    const manager = getCurrentHostManager(hostEntry);
+    if (!manager) {
+      log("sendFrameMessage " + name + " has no active messageManager hostId=" + hostEntry.id);
+      logProcessSnapshot(hostEntry.browser, "SEND FAILED " + name + " NO MANAGER");
+      return false;
+    }
+    try {
+      manager.sendAsyncMessage(name, Object.assign({ hostId: hostEntry.id }, data || {}));
+      return true;
+    } catch (e) {
+      let result = "";
+      try { result = " result=0x" + Number(e.result).toString(16); } catch (ignored) {}
+      log("sendFrameMessage " + name + " failed hostId=" + hostEntry.id +
+          result + ": " + e);
+      logProcessSnapshot(hostEntry.browser, "SEND FAILED " + name);
+      return false;
+    }
+  }
+
+  function sendFrameMessageWithRetry(hostEntry, name, data, options) {
+    const opts = options || {};
+    const delays = Array.isArray(opts.delays) ? opts.delays.slice() :
+      [50, 100, 200, 400, 800, 1200];
+    let attempts = 0;
+    let completed = false;
+
+    function finish(sent) {
+      if (completed) return;
+      completed = true;
+      if (typeof opts.onComplete === "function") {
+        try { opts.onComplete(sent, { attempts: attempts, label: opts.label || name }); }
+        catch (e) { log("sendFrameMessageWithRetry completion callback failed: " + e); }
+      }
+    }
+
+    function attempt() {
+      if (completed) return;
+      attempts++;
+      if (sendFrameMessage(hostEntry, name, data)) {
+        if (attempts > 1) {
+          log("sendFrameMessage retry succeeded label=" + (opts.label || name) +
+              " hostId=" + hostEntry.id + " attempt=" + attempts);
+        }
+        finish(true);
+        return;
+      }
+
+      if (attempts > delays.length) {
+        log("sendFrameMessage retries exhausted label=" + (opts.label || name) +
+            " hostId=" + hostEntry.id + " attempts=" + attempts);
+        finish(false);
+        return;
+      }
+
+      const delay = Math.max(0, Number(delays[attempts - 1]) || 0);
+      setTimeout(attempt, delay);
+    }
+
+    attempt();
+    return {
+      cancel: function () { completed = true; },
+      get attempts() { return attempts; }
+    };
+  }
+
+  function getHostEntry(hostId) {
+    const key = hostViewKey(hostId);
+    const entry = key ? newtWebViews.get(key) : null;
+    return entry && entry.isHost ? entry : null;
+  }
+
+  function getWebViewForElement(hostId, elementId) {
+    const key = webViewElementKey(hostId, elementId);
+    const entryKey = webViewElementMap.get(key);
+    return entryKey === undefined ? null : (newtWebViews.get(entryKey) || null);
+  }
+
+  function getPrimaryWebView() {
+    let hostFallback = null;
+    for (const entry of newtWebViews.values()) {
+      if (!entry.isHost) return entry;
+      if (!hostFallback) hostFallback = entry;
+    }
+    return hostFallback;
+  }
+
+  function syncWebViewLayerBounds(hostBrowser) {
+    const layer = document.getElementById("newt-webview-layer");
+    if (!layer || !hostBrowser || !hostBrowser.getBoundingClientRect) return;
+    try {
+      const hostRect = hostBrowser.getBoundingClientRect();
+      const parent = layer.offsetParent || layer.parentElement || document.documentElement;
+      const parentRect = parent && parent.getBoundingClientRect
+        ? parent.getBoundingClientRect()
+        : { left: 0, top: 0 };
+      const parentBorderLeft = parent ? (parent.clientLeft || 0) : 0;
+      const parentBorderTop = parent ? (parent.clientTop || 0) : 0;
+
+      layer.style.position = "absolute";
+      layer.style.left = Math.round(hostRect.left - parentRect.left - parentBorderLeft) + "px";
+      layer.style.top = Math.round(hostRect.top - parentRect.top - parentBorderTop) + "px";
+      layer.style.width = Math.max(0, Math.round(hostRect.width)) + "px";
+      layer.style.height = Math.max(0, Math.round(hostRect.height)) + "px";
+      layer.style.margin = "0";
+      layer.style.padding = "0";
+      layer.style.overflow = "hidden";
+      // The transparent layer must not eat toolbar clicks. Its browser children
+      // explicitly opt back into pointer events.
+      layer.style.pointerEvents = "none";
+      layer.style.zIndex = "20";
+    } catch (e) {
+      log("syncWebViewLayerBounds failed: " + e);
+    }
+  }
+
+  function observeWebViewLayer(hostBrowser) {
+    if (!hostBrowser || overlaySync.has(hostBrowser)) return;
+    const refresh = function () {
+      syncWebViewLayerBounds(hostBrowser);
+    };
+    overlaySync.set(hostBrowser, refresh);
+    window.addEventListener("resize", refresh, true);
+    window.addEventListener("scroll", refresh, true);
+    try {
+      if (typeof ResizeObserver === "function") {
+        const observer = new ResizeObserver(refresh);
+        observer.observe(hostBrowser);
+        // Keep a strong reference for the life of the host browser.
+        const hostEntry = hostBridges.get(hostBrowser);
+        if (hostEntry) hostEntry.layerResizeObserver = observer;
+      }
+    } catch (e) {
+      log("webview layer ResizeObserver unavailable: " + e);
+    }
+    refresh();
+  }
+
+  function applyWebViewBounds(browser, bounds) {
+    if (!browser || !bounds) return;
+    browser.style.position = "absolute";
+    browser.style.left = Math.round(finiteNumber(bounds.x, 0)) + "px";
+    browser.style.top = Math.round(finiteNumber(bounds.y, 0)) + "px";
+    browser.style.width = Math.max(0, Math.round(finiteNumber(bounds.width, 0))) + "px";
+    browser.style.height = Math.max(0, Math.round(finiteNumber(bounds.height, 0))) + "px";
+    browser.style.margin = "0";
+    browser.style.padding = "0";
+    browser.style.border = "0";
+    browser.style.pointerEvents = "auto";
+    // DOM <newt-webview> content is the active app surface. Keep it above
+    // Node-created WebContentsView overlays (node:* use z-index 10).
+    browser.style.zIndex = "30";
+  }
+
+  function applyWebViewVisible(entry, visible) {
+    const bounds = entry.bounds || {};
+    const width = finiteNumber(bounds.width, 0);
+    const height = finiteNumber(bounds.height, 0);
+    const show = !!visible && width >= 1 && height >= 1;
+    entry.visible = show;
+    entry.browser.style.display = show ? "block" : "none";
+    entry.browser.hidden = !show;
+  }
+
+  // Legacy/local-browser path. The normal Newt.js path uses a remote host and
+  // the IPC protocol below, but keeping this registration path makes the
+  // non-remote fallback work without exporting XUL nodes across compartments.
+  function registerWebView(element) {
+    try {
+      const layer = document.getElementById("newt-webview-layer");
+      if (!layer) throw new Error("Could not find #newt-webview-layer");
+
+      const browser = document.createXULElement("browser");
+      browser.setAttribute("type", "content");
+      browser.setAttribute("remote", "true");
+      browser.setAttribute("maychangeremoteness", "true");
+      browser.setAttribute("src", "about:blank");
+      browser.style.position = "absolute";
+      browser.style.display = "none";
+      browser.style.zIndex = "30";
+      browser.style.border = "0";
+      browser.style.pointerEvents = "auto";
+      layer.appendChild(browser);
+
+      const id = ++domWebViewSeq;
+      const entry = {
+        id: id,
+        key: domViewKey(id),
+        kind: "dom",
+        isHost: false,
+        el: element,
+        browser: browser,
+        bounds: { x: 0, y: 0, width: 0, height: 0 },
+        visible: false
+      };
+      newtWebViews.set(entry.key, entry);
+      wireWebViewBrowser(entry);
+      updateWebViewState(entry);
+      return entry.id;
+    } catch (e) {
+      dump("[NewtJS-ERR] registerWebView: " + e + "\n" + (e.stack || "") + "\n");
+      return -1;
+    }
+  }
+
+  function updateWebViewGeometry(id, left, top, width, height, visible) {
+    const key = domViewKey(id);
+    const entry = key ? newtWebViews.get(key) : null;
+    if (!entry || entry.isHost) return;
+    entry.bounds = {
+      x: finiteNumber(left, 0),
+      y: finiteNumber(top, 0),
+      width: Math.max(0, finiteNumber(width, 0)),
+      height: Math.max(0, finiteNumber(height, 0))
+    };
+    applyWebViewBounds(entry.browser, entry.bounds);
+    applyWebViewVisible(entry, visible);
+  }
+
   function loadWebViewURL(entry, url) {
     const target = String(url || "").trim();
     if (!target) return false;
+
     let uri;
     try {
       uri = Cc["@mozilla.org/network/io-service;1"]
-              .getService(Ci.nsIIOService).newURI(target, null, null);
+        .getService(Ci.nsIIOService).newURI(target, null, null);
     } catch (e) {
       log("invalid webview URL: " + e);
       return false;
     }
-    const principal = Cc["@mozilla.org/scriptsecuritymanager;1"]
-                        .getService(Ci.nsIScriptSecurityManager)
-                        .getSystemPrincipal();
+
+    let triggeringPrincipal = null;
     try {
-      entry.browser.loadURI(uri, { triggeringPrincipal: principal });
+      triggeringPrincipal = Services.scriptSecurityManager.createContentPrincipal(uri, {});
+    } catch (principalError) {
+      // Never fall back to the system principal for page-controlled navigation.
+      // A null principal preserves isolation for unusual/custom URI schemes.
+      try {
+        triggeringPrincipal = Services.scriptSecurityManager.createNullPrincipal({});
+      } catch (nullPrincipalError) {
+        log("could not create a safe triggering principal: " + principalError + "; " + nullPrincipalError);
+        return false;
+      }
+    }
+
+    try {
+      entry.browser.loadURI(uri, { triggeringPrincipal: triggeringPrincipal });
     } catch (e) {
       try {
-        entry.browser.webNavigation.loadURI(uri, 0, null, null, null);
+        const navigation = webViewNavigation(entry);
+        if (!navigation) throw e;
+        navigation.loadURI(uri, Ci.nsIWebNavigation.LOAD_FLAGS_NONE, null, null, null);
       } catch (error) {
         log("webview loadURL failed: " + error);
         return false;
@@ -999,441 +1344,456 @@
     return true;
   }
 
-  function wireWebViewBrowser(entry) {
-    const browser = entry.browser;
-    browser.addEventListener("loadstart", function () {
-      updateWebViewState(entry);
-      fireWebViewEvent(entry, "did-start-loading");
-    }, true);
-    browser.addEventListener("load", function () {
-      updateWebViewState(entry);
-      fireWebViewEvent(entry, "did-finish-load");
-    }, true);
-    browser.addEventListener("locationchange", function () {
-      updateWebViewState(entry);
-      fireWebViewEvent(entry, "did-navigate");
-    }, true);
-    const onTitle = function () {
-      updateWebViewState(entry);
-      fireWebViewEvent(entry, "page-title-updated");
-    };
-    browser.addEventListener("pagetitlechanged", onTitle, true);
-    browser.addEventListener("DOMTitleChanged", onTitle, true);
+  function publishWebViewState(entry, eventName) {
+    const state = updateWebViewState(entry);
+    if (entry.isHost) return state;
+    log("Publishing WebView state key=" + (entry.key || domViewKey(entry.id)) +
+        " event=" + String(eventName || "state-changed") +
+        " url=" + state.url + " canGoBack=" + state.canGoBack +
+        " canGoForward=" + state.canGoForward);
+    const payload = Object.assign({
+      elementId: entry.elementId,
+      viewId: entry.key || domViewKey(entry.id),
+      event: eventName || "state-changed"
+    }, state);
+    sendFrameMessage(getHostEntry(entry.hostId), "newt:state", payload);
+    fireWebViewEvent(entry, eventName || "state-changed", state);
+    return state;
   }
 
-  function registerWebView(element) {
+  function wireWebViewBrowser(entry) {
+    const browser = entry.browser;
+    const progressListener = {
+      QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
+      onLocationChange(aProgress, aRequest, aLocation) {
+        try { if (aProgress && aProgress.isTopLevel === false) return; } catch (e) {}
+        const url = (function () {
+          try { return aLocation ? String(aLocation.spec) : webViewURL(entry); } catch (e) { return ""; }
+        })();
+        if (!url || url === "about:blank") return;
+        publishWebViewState(entry, "did-navigate");
+      },
+      onStateChange(aProgress, aRequest, aFlags, aStatus) {
+        try { if (aProgress && aProgress.isTopLevel === false) return; } catch (e) {}
+        if (aFlags & Ci.nsIWebProgressListener.STATE_START) {
+          publishWebViewState(entry, "did-start-loading");
+        }
+        if (aFlags & Ci.nsIWebProgressListener.STATE_STOP) {
+          publishWebViewState(entry, "did-finish-load");
+        }
+      },
+      onProgressChange() {},
+      onStatusChange() {},
+      onSecurityChange() {},
+      onLinkIconChange() {},
+      onContentBlockingEvent() {}
+    };
+    entry.progressListener = progressListener;
     try {
-    const layer = document.getElementById("newt-webview-layer");
-    if (!layer) return -1;
+      browser.addProgressListener(progressListener,
+        Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT | Ci.nsIWebProgress.NOTIFY_LOCATION);
+    } catch (e) {
+      log("webview addProgressListener failed: " + e);
+    }
 
-    const id = ++newtWebViewSeq;
+    entry.titleListener = function () {
+      publishWebViewState(entry, "page-title-updated");
+    };
+    try { browser.addEventListener("DOMTitleChanged", entry.titleListener); } catch (e) {}
+  }
+
+  function createWebViewForHost(hostEntry, data) {
+    const elementId = String(data.elementId || "");
+    if (!elementId || elementId.length > 160) throw new Error("Invalid webview elementId");
+
+    const key = webViewElementKey(hostEntry.id, elementId);
+    const existingId = webViewElementMap.get(key);
+    if (existingId !== undefined) {
+      const existing = newtWebViews.get(existingId);
+      if (existing) {
+        sendFrameMessage(hostEntry, "newt:created", Object.assign({
+          elementId: elementId,
+          viewId: existing.key || domViewKey(existing.id)
+        }, getWebViewState(existing)));
+        return existing;
+      }
+      webViewElementMap.delete(key);
+    }
+
+    const layer = document.getElementById("newt-webview-layer");
+    if (!layer) throw new Error("Could not find #newt-webview-layer");
+
     const browser = document.createXULElement("browser");
     browser.setAttribute("type", "content");
-    browser.setAttribute("remote", "false");
-    browser.setAttribute("maychangeremoteness", "false");
-    browser.setAttribute("flex", "1");
+    browser.setAttribute("remote", "true");
+    browser.setAttribute("maychangeremoteness", "true");
     browser.setAttribute("src", "about:blank");
-    browser.setAttribute("style",
-      "position: absolute; border: 0; background: #1C1815; display: none;");
-    layer.appendChild(browser);
+    browser.style.position = "absolute";
+    browser.style.display = "none";
+    browser.style.zIndex = "30";
+    browser.style.border = "0";
+    browser.style.margin = "0";
+    browser.style.padding = "0";
+    browser.style.backgroundColor = "transparent";
+    browser.style.pointerEvents = "auto";
 
+    const hostManager = hostEntry.manager;
+    const childId = ++domWebViewSeq;
     const entry = {
-      id: id,
-      el: element,
+      id: childId,
+      key: domViewKey(childId),
+      kind: "dom",
+      hostId: hostEntry.id,
+      elementId: elementId,
+      isHost: false,
+      el: null,
       browser: browser,
+      manager: hostManager,
+      bounds: { x: 0, y: 0, width: 0, height: 0 },
       visible: false
     };
-    newtWebViews.set(id, entry);
+
+    layer.appendChild(browser);
+    newtWebViews.set(entry.key, entry);
+    webViewElementMap.set(key, entry.key);
     wireWebViewBrowser(entry);
-    updateWebViewState(entry);
-    return id;
-    } catch (err) {
-      dump("[NewtJS-ERR] " + err + "\n" + (err.stack || "") + "\n");
-      return -1;
+
+    const rect = data.rect || {};
+    updateWebViewGeometry(entry.id, rect.left, rect.top, rect.width, rect.height,
+      data.visible !== false);
+
+    if (typeof data.userAgent === "string" && data.userAgent) {
+      try { browser.customUserAgent = data.userAgent; } catch (e) {}
     }
+
+    const initialURL = String(data.src || "").trim();
+    if (initialURL) loadWebViewURL(entry, initialURL);
+
+    sendFrameMessage(hostEntry, "newt:created", Object.assign({
+      elementId: elementId,
+      viewId: entry.key
+    }, getWebViewState(entry)));
+    log("Created child webview key=" + entry.key +
+        " numericId=" + entry.id + " elementId=" + elementId);
+    return entry;
   }
 
   function unregisterWebView(id) {
-    const entry = newtWebViews.get(Number(id));
-    if (!entry) return;
-    newtWebViews.delete(entry.id);
+    const key = domViewKey(id);
+    const entry = key ? newtWebViews.get(key) : null;
+    if (!entry || entry.isHost) return;
+    newtWebViews.delete(entry.key || key);
+    webViewElementMap.delete(webViewElementKey(entry.hostId, entry.elementId));
+    try {
+      if (entry.progressListener) entry.browser.removeProgressListener(entry.progressListener);
+    } catch (e) {}
+    try {
+      if (entry.titleListener) entry.browser.removeEventListener("DOMTitleChanged", entry.titleListener);
+    } catch (e) {}
     try { entry.browser.remove(); } catch (e) { /* already detached */ }
   }
 
-  function updateWebViewGeometry(id, left, top, width, height, visible) {
-    const entry = newtWebViews.get(Number(id));
-    if (!entry) return;
-    const browser = entry.browser;
-    const leftPx = Math.round(Number(left) || 0);
-    const topPx = Math.round(Number(top) || 0);
-    const widthPx = Math.round(Number(width) || 0);
-    const heightPx = Math.round(Number(height) || 0);
-    const show = !!visible && widthPx >= 1 && heightPx >= 1;
-
-    entry.visible = show;
-    if (!show) {
-      browser.setAttribute("hidden", "true");
-      browser.setAttribute("style",
-        "position: absolute; border: 0; background: #ffffff; display: none;");
-      return;
+  function destroyWebViewsForHost(hostId) {
+    const ids = [];
+    for (const entry of newtWebViews.values()) {
+      if (!entry.isHost && entry.hostId === Number(hostId)) ids.push(entry.key);
     }
-
-    browser.removeAttribute("hidden");
-    browser.setAttribute("style",
-      "position: absolute; border: 0; background: #ffffff; display: block; " +
-      "left: " + leftPx + "px; top: " + topPx + "px; " +
-      "width: " + widthPx + "px; height: " + heightPx + "px;");
+    ids.forEach(unregisterWebView);
   }
 
   function invokeWebView(id, method, value) {
-    const entry = newtWebViews.get(Number(id));
-    if (!entry) return false;
+    const key = domViewKey(id);
+    const entry = key ? newtWebViews.get(key) : null;
+    if (!entry) throw new Error("WebView not found: " + id);
+    log("Routing WebView command method=" + String(method) +
+        " key=" + entry.key + " elementId=" + String(entry.elementId || "legacy") +
+        " url=" + webViewURL(entry));
+    const navigation = webViewNavigation(entry);
+
     switch (String(method)) {
-      case "loadURL": return loadWebViewURL(entry, value);
+      case "loadURL":
+        return loadWebViewURL(entry, value);
       case "goBack":
-        try { entry.browser.webNavigation.goBack(); return true; }
-        catch (e) { return false; }
+        if (!navigation || !navigation.canGoBack) return false;
+        navigation.goBack();
+        return true;
       case "goForward":
-        try { entry.browser.webNavigation.goForward(); return true; }
-        catch (e) { return false; }
+        if (!navigation || !navigation.canGoForward) return false;
+        navigation.goForward();
+        return true;
       case "reload":
-        try { entry.browser.reload(); return true; }
-        catch (e) { return false; }
+        if (!navigation) return false;
+        navigation.reload(Ci.nsIWebNavigation.LOAD_FLAGS_NONE);
+        return true;
       case "stop":
-        try { entry.browser.stop(); return true; }
-        catch (e) { return false; }
-      case "canGoBack": return webViewCanGoBack(entry);
-      case "canGoForward": return webViewCanGoForward(entry);
-      case "url": return webViewURL(entry);
-      case "title": return webViewTitle(entry);
-      default: return false;
+        if (!navigation) return false;
+        navigation.stop(Ci.nsIWebNavigation.STOP_ALL);
+        return true;
+      case "canGoBack":
+        return webViewCanGoBack(entry);
+      case "canGoForward":
+        return webViewCanGoForward(entry);
+      case "url":
+        return webViewURL(entry);
+      case "title":
+        return webViewTitle(entry);
+      default:
+        throw new Error("Unknown webview method: " + method);
     }
   }
 
-  /*
-   * <newt-webview> page bridge.
-   *
-   * The app page runs without chrome privileges, so it cannot create XUL
-   * <browser> elements itself.  This bridge is installed into every app page
-   * and exposes a `window.__newtWebViewHost` object (register / unregister /
-   * update / invoke / report / rescan) implemented on the chrome side.
-   *
-   * A page-realm script then defines/upgrades the `<newt-webview>` custom
-   * element: each instance maps to a real
-   * `<browser type="content" maychangeremoteness="true">` created in the
-   * privileged overlay layer, kept in sync via page-realm ResizeObserver /
-   * MutationObserver / scroll / resize handlers, and exposing
-   * loadURL/goBack/goForward/reload/stop plus url/title/src/canGoBack /
-   * canGoForward in the page realm.
-   */
+  function setupRemoteBrowserListeners(manager, hostId) {
+    const hostEntry = getHostEntry(hostId);
+    if (!hostEntry) throw new Error("Host browser entry missing: " + hostId);
+    hostEntry.messageListeners = hostEntry.messageListeners || [];
+    if (hostEntry.listenersBoundManager === manager) return;
 
-  function NewtWebViewPageSource() {
-    "use strict";
-    var register = window.__newtRegister;
-    var unregister = window.__newtUnregister;
-    var invoke = window.__newtInvoke;
-    var update = window.__newtUpdate;
-    var rescan = window.__newtRescan;
+    // Remove listeners from the previous browser message manager before
+    // binding this host to a replacement manager after a remoteness switch.
+    hostEntry.messageListeners.forEach(function (item) {
+      try { item.manager.removeMessageListener(item.name, item.listener); } catch (e) {}
+    });
+    hostEntry.messageListeners = [];
+    hostEntry.listenersBoundManager = manager;
+    hostEntry.manager = manager;
 
-    if (!register || !invoke || !window.customElements || !window.document) return;
-
-    var doc = window.document;
-    var upgraded = new WeakSet ? new WeakSet() : null;
-
-    function markUpgraded(el) {
-      if (upgraded) { upgraded.add(el); return; }
-      el.__newtWebViewUpgraded = true;
-    }
-    function isUpgraded(el) {
-      if (upgraded) { return upgraded.has(el); }
-      return !!el.__newtWebViewUpgraded;
+    function addListener(name, callback) {
+      const listener = function (message) {
+        const data = message && message.data ? message.data : {};
+        if (Number(data.hostId) !== Number(hostId)) return;
+        callback(data, message);
+      };
+      manager.addMessageListener(name, listener);
+      hostEntry.messageListeners.push({ manager: manager, name: name, listener: listener });
     }
 
-    function upgradeElement(el) {
-      if (el.__newtWebViewId !== undefined) {
-        // Already registered (e.g. upgraded by the custom element upgrade).
-        var r = el.getBoundingClientRect();
-        update(el.__newtWebViewId, r.left, r.top, r.width, r.height, true);
-        return;
-      }
-      if (isUpgraded(el)) return;
-      markUpgraded(el);
+    function addUnscopedListener(name, callback) {
+      const listener = function (message) {
+        callback(message && message.data ? message.data : {}, message);
+      };
+      manager.addMessageListener(name, listener);
+      hostEntry.messageListeners.push({ manager: manager, name: name, listener: listener });
+    }
 
-      var id = register(el);
-      if (id < 0) return;
-      el.__newtWebViewId = id;
-
-      function attr(name) { return el.getAttribute(name) || ""; }
-
-      el.loadURL = function (url) {
-        if (el.__newtWebViewId !== undefined) {
-          invoke(el.__newtWebViewId, "loadURL", String(url));
+    // Each top-level frame-script instance requests its host identity. This
+    // matters when Fission changes the content process: delayed frame scripts
+    // can be created again in the replacement process after the original init
+    // message was already sent. frame.js filters requests to top-level frames.
+    addUnscopedListener("newt:requestInit", function (requestData) {
+      log("Received newt:requestInit hostId=" + hostId +
+          " protocol=" + String(requestData.protocol || "unknown"));
+      sendFrameMessageWithRetry(hostEntry, "newt:init", {
+        preloadState: preloadState || "",
+        reason: "requestInit"
+      }, {
+        label: "requestInit response",
+        delays: [50, 100, 200, 350, 500, 750, 1000],
+        onComplete: function (sent, detail) {
+          if (sent) {
+            log("Answered newt:requestInit for hostId=" + hostId +
+                " attempts=" + detail.attempts);
+          } else {
+            log("Could not answer newt:requestInit for hostId=" + hostId +
+                " attempts=" + detail.attempts);
+          }
         }
-      };
-      el.goBack = function () {
-        if (el.__newtWebViewId !== undefined) invoke(el.__newtWebViewId, "goBack", "");
-      };
-      el.goForward = function () {
-        if (el.__newtWebViewId !== undefined) invoke(el.__newtWebViewId, "goForward", "");
-      };
-      el.reload = function () {
-        if (el.__newtWebViewId !== undefined) invoke(el.__newtWebViewId, "reload", "");
-      };
-      el.stop = function () {
-        if (el.__newtWebViewId !== undefined) invoke(el.__newtWebViewId, "stop", "");
-      };
+      });
+    });
 
+    addListener("newt:ready", function (data) {
+      hostEntry.ready = true;
+      log("Frame bridge ready for hostId=" + hostId + " url=" + String(data.url || ""));
+    });
+
+    // A new top-level app document invalidates its old <newt-webview> nodes.
+    // This arrives before the new document's custom elements emit create.
+    addListener("newt:document", function () {
+      destroyWebViewsForHost(hostId);
+    });
+
+    addListener("newt:create", function (data) {
       try {
-        Object.defineProperty(el, "src", {
-          get: function () { return attr("data-url") || attr("src"); },
-          set: function (value) { el.setAttribute("src", String(value)); },
-          configurable: true
+        createWebViewForHost(hostEntry, data);
+      } catch (e) {
+        sendFrameMessage(hostEntry, "newt:created", {
+          elementId: String(data.elementId || ""),
+          ok: false,
+          error: String(e && e.message ? e.message : e)
         });
-        Object.defineProperty(el, "url", {
-          get: function () { return attr("data-url"); },
-          configurable: true
-        });
-        Object.defineProperty(el, "title", {
-          get: function () { return attr("data-title"); },
-          configurable: true
-        });
-        Object.defineProperty(el, "canGoBack", {
-          get: function () { return attr("data-can-go-back") === "true"; },
-          configurable: true
-        });
-        Object.defineProperty(el, "canGoForward", {
-          get: function () { return attr("data-can-go-forward") === "true"; },
-          configurable: true
-        });
-      } catch (e) {}
+        log("newt:create failed: " + e);
+      }
+    });
 
-      var src = attr("src");
-      if (src) el.loadURL(src);
-      var r = el.getBoundingClientRect();
-      update(el.__newtWebViewId,
-             r.left, r.top, r.width, r.height, true);
+    addListener("newt:geometry", function (data) {
+      const entry = getWebViewForElement(hostId, data.elementId);
+      if (!entry) return;
+      const rect = data.rect || data;
+      updateWebViewGeometry(entry.key, rect.left, rect.top, rect.width, rect.height,
+        data.visible !== false);
+    });
+
+    addListener("newt:destroy", function (data) {
+      const entry = getWebViewForElement(hostId, data.elementId);
+      if (entry) unregisterWebView(entry.key);
+    });
+
+    ["loadURL", "goBack", "goForward", "reload", "stop"].forEach(function (method) {
+      addListener("newt:" + method, function (data) {
+        const entry = getWebViewForElement(hostId, data.elementId);
+        const commandId = String(data.commandId || "");
+        let response;
+        try {
+          if (!entry) throw new Error("WebView is not created: " + data.elementId);
+          const value = method === "loadURL" ? data.url : "";
+          log("IPC newt:" + method + " hostId=" + hostId +
+              " elementId=" + String(data.elementId || "") +
+              " target=" + entry.key);
+          response = { ok: true, result: invokeWebView(entry.key, method, value) };
+        } catch (e) {
+          response = { ok: false, error: String(e && e.message ? e.message : e) };
+        }
+        sendFrameMessage(hostEntry, "newt:commandResult", Object.assign({
+          elementId: String(data.elementId || ""),
+          commandId: commandId
+        }, response));
+      });
+    });
+
+    addUnscopedListener("__log__", function (data) {
+      if (data.msg) dump("[FrameJS] " + String(data.msg) + "\n");
+    });
+  }
+
+  function installRemoteWebViewHost(webview) {
+    if (hostBridges.has(webview)) return hostBridges.get(webview);
+
+    const manager = webview.messageManager;
+    if (!manager) {
+      log("No messageManager for remote host browser");
+      return null;
     }
 
-    function syncAll() {
-      try {
-        var nodes = doc.querySelectorAll("newt-webview");
-        for (var i = 0; i < nodes.length; i++) {
-          upgradeElement(nodes[i]);
-        }
-      } catch (e) {}
+    const hostId = ++hostBridgeSeq;
+    const hostEntry = {
+      id: hostId,
+      key: hostViewKey(hostId),
+      kind: "host",
+      isHost: true,
+      el: null,
+      browser: webview,
+      manager: manager,
+      visible: true,
+      ready: false,
+      frameScriptLoaded: false,
+      listenersBoundManager: null,
+      messageListeners: []
+    };
+    newtWebViews.set(hostEntry.key, hostEntry);
+    hostBridges.set(webview, hostEntry);
+
+    try {
+      setupRemoteBrowserListeners(manager, hostEntry.id);
+      observeWebViewLayer(webview);
+      logProcessSnapshot(webview, "INITIAL");
+      manager.loadFrameScript("resource://newt-frame/frame.js", true);
+      hostEntry.frameScriptLoaded = true;
+      // frame.js requests newt:init after registering its listeners. Unlike a
+      // one-shot init here, the request/response handshake also covers a later
+      // process switch under Fission. Only the top-level frame sends requests.
+      log("Remote host frame script loaded; awaiting requestInit, hostId=" + hostEntry.id);
+      return hostEntry;
+    } catch (e) {
+      log("Remote host bridge installation failed: " + e);
+      for (const item of hostEntry.messageListeners) {
+        try { item.manager.removeMessageListener(item.name, item.listener); } catch (e2) {}
+      }
+      newtWebViews.delete(hostEntry.key);
+      hostBridges.delete(webview);
+      return null;
     }
-
-    class NewtWebView extends HTMLElement {
-      constructor() {
-        super();
-        this.__id = null;
-        this.__raf = null;
-      }
-
-      static get observedAttributes() {
-        return ["src", "hidden", "style", "class"];
-      }
-
-      connectedCallback() {
-        if (this.__id === null) {
-          this.__id = register(this);
-          var src = this.getAttribute("src");
-          if (src) this.loadURL(src);
-        }
-        this.__scheduleSync();
-      }
-
-      disconnectedCallback() {
-        if (this.__raf) {
-          cancelAnimationFrame(this.__raf);
-          this.__raf = null;
-        }
-        var id = this.__id;
-        this.__id = null;
-        if (id !== null) unregister(id);
-      }
-
-      attributeChangedCallback(name, oldValue, newValue) {
-        if (name === "src" && newValue && newValue !== oldValue) {
-          this.loadURL(newValue);
-        } else {
-          this.__scheduleSync();
-        }
-      }
-
-      __scheduleSync() {
-        if (this.__raf !== null) return;
-        var self = this;
-        this.__raf = requestAnimationFrame(function () {
-          self.__raf = null;
-          self.__sync();
-        });
-      }
-
-      __sync() {
-        if (this.__id === null) return;
-        var rect = this.getBoundingClientRect();
-        var style = window.getComputedStyle(this);
-        var visible = !this.hidden &&
-          style.display !== "none" &&
-          style.visibility !== "hidden" &&
-          rect.width >= 1 && rect.height >= 1 &&
-          rect.bottom > 0 && rect.right > 0 &&
-          rect.top < window.innerHeight && rect.left < window.innerWidth;
-        update(this.__id, rect.left, rect.top,
-               rect.width, rect.height, visible);
-      }
-    }
-
-    try {
-      window.customElements.define("newt-webview", NewtWebView);
-    } catch (e) {}
-
-    syncAll();
-    rescan();
-
-    var schedule = function () { rescan(); };
-    try {
-      if (window.MutationObserver) {
-        new MutationObserver(schedule).observe(doc.documentElement, {
-          childList: true, subtree: true, attributes: true,
-          attributeFilter: ["hidden", "style", "class", "src"]
-        });
-      }
-    } catch (e) {}
-    try {
-      if (window.ResizeObserver) {
-        new ResizeObserver(schedule).observe(doc.documentElement);
-      }
-    } catch (e) {}
-    try {
-      window.addEventListener("scroll", schedule, true);
-      window.addEventListener("resize", schedule);
-    } catch (e) {}
   }
 
   function installWebViewComponent(webview) {
+    log(">>> installWebViewComponent CALLED, isRemote=" + webview.isRemoteBrowser);
     try {
-    let contentWindow;
-    let scope;
-    try {
-      contentWindow = webview.contentWindow;
-      if (!contentWindow || !contentWindow.document) return;
-      scope = contentWindow.wrappedJSObject || contentWindow;
-    } catch (e) {
-      return;
-    }
-    if (!scope) return;
-
-    // Export the chrome bridge unconditionally (Cu.exportFunction is idempotent
-    // for the same defineAs).  The page script below is also idempotent thanks
-    // to its own __newtWebViewId / upgraded guards, so re-injecting it on every
-    // document load is safe.
-    const host = Cu.cloneInto({}, scope);
-    Cu.exportFunction(registerWebView, scope, { defineAs: "__newtRegister" });
-    Cu.exportFunction(unregisterWebView, scope, { defineAs: "__newtUnregister" });
-    Cu.exportFunction(updateWebViewGeometry, scope, { defineAs: "__newtUpdate" });
-    Cu.exportFunction(invokeWebView, scope, { defineAs: "__newtInvoke" });
-    Cu.exportFunction(function () {
-      try {
-        const doc = contentWindow.document;
-        const nodes = doc.querySelectorAll("newt-webview");
-        for (let i = 0; i < nodes.length; i++) {
-          const el = nodes[i];
-          if (el.__newtWebViewId === undefined) {
-            const id = registerWebView(el);
-            if (id >= 0) el.__newtWebViewId = id;
-          }
-          const id = el.__newtWebViewId;
-          if (id !== undefined && id !== null) {
-            const rect = el.getBoundingClientRect();
-            updateWebViewGeometry(id, rect.left, rect.top,
-                                  rect.width, rect.height, true);
-          }
-        }
-        newtWebViews.forEach(function (entry, id) {
-          let connected = false;
-          try { connected = !!entry.el.isConnected; } catch (e) { }
-          if (!connected) unregisterWebView(id);
-        });
-      } catch (e) { log("rescan error: " + e); }
-    }, scope, { defineAs: "__newtRescan" });
-    Cu.exportFunction(function (message) {
-      log("webview page: " + String(message));
-    }, scope, { defineAs: "__newtReport" });
-
-    scope.__newtWebViewHost = host;
-
-    try {
-      const isRemote = webview.isRemoteBrowser;
-      const cwNull = !contentWindow;
-      log("installWebViewComponent isRemoteBrowser=" + isRemote +
-          " contentWindowNull=" + cwNull);
-    } catch (e) {
-      log("installWebViewComponent remoteness check failed: " + e);
-    }
-
-    log("WebView API exported to page scope register=" + typeof scope.__newtRegister +
-        " invoke=" + typeof scope.__newtInvoke + " report=" + typeof scope.__newtReport +
-        " contentWindow=" + typeof contentWindow.__newtRegister);
-
-    try {
-      const doc = contentWindow.document;
-      const script = doc.createElement("script");
-      script.type = "application/javascript";
-      script.textContent = "(" + NewtWebViewPageSource.toString() + ")();";
-      (doc.documentElement || doc.body || doc).appendChild(script);
-      script.remove();
-      log("WebView page script injected");
-      try {
-        const nodes = doc.querySelectorAll("newt-webview");
-        log("page el count=" + nodes.length + " docURL=" + (doc && doc.documentURI ? String(doc.documentURI) : "?"));
-        for (let i = 0; i < nodes.length; i++) {
-          const el = nodes[i];
-          log("page el " + i + " id=" + el.__newtWebViewId +
-              " loadURL=" + typeof el.loadURL +
-              " upgraded=" + el.__newtWebViewUpgraded);
-        }
-      } catch (e) {
-        log("page el inspect failed: " + e);
+      let contentWindow;
+      let scope;
+      
+      // Remote host: all <newt-webview> operations are relayed through the
+      // frame-script protocol. Never pass DOM/XUL objects across this boundary.
+      if (webview.isRemoteBrowser) {
+        installRemoteWebViewHost(webview);
+        return;
       }
-    } catch (e) {
-      log("Could not inject WebView page script: " + e);
-    }
+      
+      // Non-remote browser (legacy path)
+      try {
+        contentWindow = webview.contentWindow;
+        if (!contentWindow || !contentWindow.document) return;
+        scope = contentWindow.wrappedJSObject || contentWindow;
+      } catch (e) {
+        return;
+      }
+      if (!scope) return;
+
+      // Export bridge API for <newt-webview> elements in the app page
+      const host = Cu.cloneInto({}, scope);
+      Cu.exportFunction(registerWebView, scope, { defineAs: "__newtRegister" });
+      Cu.exportFunction(unregisterWebView, scope, { defineAs: "__newtUnregister" });
+      Cu.exportFunction(updateWebViewGeometry, scope, { defineAs: "__newtUpdate" });
+      Cu.exportFunction(invokeWebView, scope, { defineAs: "__newtInvoke" });
+      Cu.exportFunction(function () {
+        try {
+          const doc = contentWindow.document;
+          const nodes = doc.querySelectorAll("newt-webview");
+          for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i];
+            if (el.__newtWebViewId === undefined) {
+              const id = registerWebView(el);
+              if (id >= 0) el.__newtWebViewId = id;
+            }
+            const id = el.__newtWebViewId;
+            if (id !== undefined && id !== null) {
+              const rect = el.getBoundingClientRect();
+              updateWebViewGeometry(id, rect.left, rect.top,
+                                    rect.width, rect.height, true);
+            }
+          }
+          newtWebViews.forEach(function (entry) {
+            if (entry.isHost) return;
+            let connected = false;
+            try { connected = !!entry.el.isConnected; } catch (e) { }
+            if (!connected) unregisterWebView(entry.key);
+          });
+        } catch (e) { log("rescan error: " + e); }
+      }, scope, { defineAs: "__newtRescan" });
+      Cu.exportFunction(function (message) {
+        log("webview page: " + String(message));
+      }, scope, { defineAs: "__newtReport" });
+
+      scope.__newtWebViewHost = host;
+
+      try {
+        const isRemote = webview.isRemoteBrowser;
+        const cwNull = !contentWindow;
+        log("installWebViewComponent isRemoteBrowser=" + isRemote +
+            " contentWindowNull=" + cwNull);
+      } catch (e) {
+        log("installWebViewComponent remoteness check failed: " + e);
+      }
+
+      log("WebView API exported to page scope register=" + typeof scope.__newtRegister +
+          " invoke=" + typeof scope.__newtInvoke + " report=" + typeof scope.__newtReport +
+          " contentWindow=" + typeof contentWindow.__newtRegister);
     } catch (err) {
       dump("[NewtJS-ERR] " + err + "\n" + (err.stack || "") + "\n");
     }
   }
 
-  function attachBridge() {
-    log("attachBridge called");
-    const webview = document.getElementById("webview");
-    log("attachBridge webview=" + !!webview);
-    if (!webview || webview.__newtBridgeAttached) return;
-    webview.__newtBridgeAttached = true;
-    log("attachBridge proceeding");
-    setupFrameBridge(webview);
+  // ============================================================
+  // Startup
+  // ============================================================
 
-    webview.addEventListener("DOMWindowCreated", function () {
-      injectBridge(webview);
-      installWebViewComponent(webview);
-    }, true);
-    webview.addEventListener("load", function () {
-      injectBridge(webview);
-      installWebViewComponent(webview);
-    }, true);
-
-    try {
-      if (webview.contentWindow && webview.contentWindow.document) {
-        injectBridge(webview);
-        installWebViewComponent(webview);
-      }
-    } catch (e) {
-      
-    }
-  }
-
-  
   try {
     applyWindowConfig();
     initIpc();
@@ -1444,10 +1804,24 @@
   window.addEventListener("load", function () {
     try {
       applyWindowConfig();
+      if (getEnv("NEWT_NODE_MODE", "")) startActionPolling();
       attachBridge();
       loadContent();
     } catch (e) {
       dump("[NewtJS FATAL ERROR] " + e + "\n");
     }
   });
+
+  function attachBridge() {
+    log("attachBridge called");
+    const webview = document.getElementById("webview");
+    log("attachBridge webview=" + !!webview);
+    if (!webview || webview.__newtBridgeAttached) return;
+    webview.__newtBridgeAttached = true;
+    log("attachBridge proceeding");
+    installWebViewComponent(webview);
+  }
+
+dump("[NewtJS-PARSE] IIFE completed, script fully parsed\n");
+
 })();

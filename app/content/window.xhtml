@@ -8,23 +8,29 @@
         width="1024"
         height="768"
         style="margin: 0; padding: 0; background: #1c1815;"
-        xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul">
+        xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+        xmlns:html="http://www.w3.org/1999/xhtml">
 
-  <script type="application/javascript" src="chrome://newt/content/window.js" />
+  <!-- 1. OBLIGATORIO: Registrar MozBrowser y los widgets base de Gecko 161 -->
+  <html:script src="chrome://global/content/customElements.js" />
 
-  <stack id="content-stack" flex="1">
+  <!-- 2. Tu script ahora sí usa el namespace HTML y se ejecutará -->
+  <html:script src="chrome://newt/content/window.js" />
+
+  <stack id="content-stack" flex="1"
+         style="position: relative; min-width: 0; min-height: 0; overflow: hidden;">
 
     <browser id="webview"
              type="content"
              primary="true"
-             remote="false"
-             maychangeremoteness="false"
+             remote="true"
+             maychangeremoteness="true"
              flex="1"
              src="about:blank"
              style="border: none; width: 100%; height: 100%;" />
 
     <vbox id="newt-webview-layer"
-          style="position: relative; overflow: hidden;" />
+          style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; pointer-events: none; z-index: 20;" />
 
   </stack>
 </window>

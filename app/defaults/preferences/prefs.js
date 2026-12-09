@@ -14,10 +14,13 @@ pref("permissions.default.image", 1);
 
 // Remote (http/https) content loaded through <browser> or win.loadURL()
 // requires the content process to be available.
-pref("browser.tabs.remote.autostart", false);
-pref("browser.tabs.remote.autostart.2", false);
-pref("fission.autostart", false);
+pref("browser.tabs.remote.autostart", true);
+pref("browser.tabs.remote.autostart.2", true);
+pref("fission.autostart", true);
 pref("dom.ipc.processCount", 8);
+
+// También útil para ver console.log() del content process en la terminal
+pref("devtools.console.stdout.content", true);
 
 // Newt.js is used for local development and intranet apps as much as for
 // HTTPS sites, so never silently upgrade or block plain HTTP.

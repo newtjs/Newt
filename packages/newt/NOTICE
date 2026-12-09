@@ -1,4 +1,6 @@
 Newt.js
 
-API design and TypeScript definitions inspired by Electron, MIT License.
+API design, View/WebContentsView architecture, and TypeScript definitions
+adapted from Electron (https://github.com/electron/electron), Copyright (c)
+Electron contributors, licensed under the MIT License.
 Gecko runtime provided by the Newt-Runtime project.

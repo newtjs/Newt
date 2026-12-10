@@ -691,183 +691,335 @@ dump("[NewtJS-PARSE] About to start IIFE\n");
 
   function createNativeView(action) {
     const id = Number(action.id);
-    const key = nodeViewKey(id);
-    if (!key || nativeViews.has(key)) return;
-    const layer = document.getElementById("newt-webview-layer") || document.documentElement;
-    const browser = document.createXULElement("browser");
-    browser.setAttribute("type", "content");
-    browser.setAttribute("remote", "true");
-    browser.setAttribute("maychangeremoteness", "true");
-    browser.setAttribute("src", "about:blank");
-    browser.style.position = "absolute";
-    browser.style.zIndex = "10";
-    browser.style.border = "0";
-    browser.style.backgroundColor = "#1C1815";
-    browser.style.pointerEvents = "auto";
-
-    if (typeof action.userAgent === "string" && action.userAgent) {
-      try { browser.customUserAgent = action.userAgent; } catch (e) {}
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new Error("Invalid native WebContentsView id: " + action.id);
     }
+    const key = nodeViewKey(id);
+    if (!key) throw new Error("Could not create native view key for id " + id);
+    if (nativeViews.has(key)) return nativeViews.get(key);
 
+    const layer = document.getElementById("newt-webview-layer") || document.documentElement;
+    if (!layer) throw new Error("Could not find a parent layer for native WebContentsView");
+
+    const browser = document.createXULElement("browser");
     const entry = {
       id: id,
       key: key,
       kind: "node",
       browser: browser,
       bounds: action.bounds || { x: 0, y: 0, width: 0, height: 0 },
-      visible: action.visible !== false
+      visible: action.visible !== false,
+      progressListener: null,
+      titleListener: null
     };
-    applyViewBounds(browser, entry.bounds);
-    applyViewVisible(browser, entry.visible, entry.bounds);
-    layer.appendChild(browser);
-    nativeViews.set(key, entry);
-    log("Created native view key=" + key + " id=" + id);
 
-    const listener = {
-      QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
-      onStateChange(aProgress, aRequest, aFlags, aStatus) {
-        let url = "";
-        let title = "";
-        try { url = browser.currentURI ? String(browser.currentURI.spec) : ""; } catch (e) {}
-        try { title = browser.contentTitle || ""; } catch (e) {}
-        const state = {
-          url: url,
-          title: title,
-          canGoBack: !!browser.canGoBack,
-          canGoForward: !!browser.canGoForward
-        };
-        if (aFlags & Ci.nsIWebProgressListener.STATE_START) {
-          emitViewEvent(id, "did-start-loading", state);
-        }
-        if (aFlags & Ci.nsIWebProgressListener.STATE_STOP) {
-          emitViewEvent(id, "did-finish-load", state);
-        }
-      },
-      onLocationChange(aProgress, aRequest, aLocation) {
-        let url = "";
-        try { url = aLocation ? String(aLocation.spec) : (browser.currentURI ? String(browser.currentURI.spec) : ""); } catch (e) {}
-        if (!url || url === "about:blank") return;
-        emitViewEvent(id, "did-navigate", {
-          url: url,
-          title: browser.contentTitle || "",
-          canGoBack: !!browser.canGoBack,
-          canGoForward: !!browser.canGoForward
-        });
-      },
-      onProgressChange() {},
-      onStatusChange() {},
-      onSecurityChange() {},
-      onLinkIconChange() {},
-      onContentBlockingEvent() {}
-    };
     try {
-      browser.addProgressListener(listener, Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT | Ci.nsIWebProgress.NOTIFY_LOCATION);
-    } catch (e) {
-      log("nativeView addProgressListener failed: " + e);
-    }
+      browser.setAttribute("type", "content");
+      browser.setAttribute("remote", "true");
+      browser.setAttribute("maychangeremoteness", "true");
+      browser.setAttribute("src", "about:blank");
+      browser.style.position = "absolute";
+      browser.style.zIndex = "10";
+      browser.style.border = "0";
+      browser.style.backgroundColor = "#1C1815";
+      browser.style.pointerEvents = "auto";
 
-    browser.addEventListener("DOMTitleChanged", function () {
-      let title = "";
-      try { title = browser.contentTitle || ""; } catch (e) {}
-      emitViewEvent(id, "page-title-updated", { title: title });
-    });
+      if (typeof action.userAgent === "string" && action.userAgent) {
+        try {
+          browser.customUserAgent = action.userAgent;
+        } catch (error) {
+          throw new Error("Could not set native view User-Agent: " + error);
+        }
+      }
+
+      applyViewBounds(browser, entry.bounds);
+      applyViewVisible(browser, entry.visible, entry.bounds);
+      layer.appendChild(browser);
+      nativeViews.set(key, entry);
+
+      const listener = {
+        QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
+        onStateChange(aProgress, aRequest, aFlags, aStatus) {
+          let url = "";
+          let title = "";
+          try { url = browser.currentURI ? String(browser.currentURI.spec) : ""; } catch (e) {}
+          try { title = browser.contentTitle || ""; } catch (e) {}
+          const state = {
+            url: url,
+            title: title,
+            canGoBack: !!browser.canGoBack,
+            canGoForward: !!browser.canGoForward
+          };
+          if (aFlags & Ci.nsIWebProgressListener.STATE_START) {
+            emitViewEvent(id, "did-start-loading", state);
+          }
+          if (aFlags & Ci.nsIWebProgressListener.STATE_STOP) {
+            emitViewEvent(id, "did-finish-load", state);
+          }
+        },
+        onLocationChange(aProgress, aRequest, aLocation) {
+          let url = "";
+          try {
+            url = aLocation ? String(aLocation.spec) :
+              (browser.currentURI ? String(browser.currentURI.spec) : "");
+          } catch (e) {}
+          if (!url || url === "about:blank") return;
+          emitViewEvent(id, "did-navigate", {
+            url: url,
+            title: browser.contentTitle || "",
+            canGoBack: !!browser.canGoBack,
+            canGoForward: !!browser.canGoForward
+          });
+        },
+        onProgressChange() {},
+        onStatusChange() {},
+        onSecurityChange() {},
+        onLinkIconChange() {},
+        onContentBlockingEvent() {}
+      };
+      entry.progressListener = listener;
+      try {
+        browser.addProgressListener(listener,
+          Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT | Ci.nsIWebProgress.NOTIFY_LOCATION);
+      } catch (error) {
+        // The browser exists even if progress notifications are unavailable.
+        log("nativeView addProgressListener failed: " + error);
+      }
+
+      entry.titleListener = function () {
+        let title = "";
+        try { title = browser.contentTitle || ""; } catch (e) {}
+        emitViewEvent(id, "page-title-updated", { title: title });
+      };
+      try {
+        browser.addEventListener("DOMTitleChanged", entry.titleListener);
+      } catch (error) {
+        log("nativeView DOMTitleChanged listener failed: " + error);
+      }
+
+      log("Created native view key=" + key + " id=" + id);
+      return entry;
+    } catch (error) {
+      nativeViews.delete(key);
+      try {
+        if (browser.parentNode) browser.parentNode.removeChild(browser);
+      } catch (removeError) {
+        log("nativeView rollback failed id=" + id + ": " + removeError);
+      }
+      throw new Error("view:create failed for id " + id + ": " +
+        String(error && error.message ? error.message : error));
+    }
   }
 
-  function handleWindowAction(action) {
+  function executeNativeViewAction(action) {
+    const id = Number(action.id);
+    const key = nodeViewKey(id);
+
+    switch (action.action) {
+      case "view:create":
+        return createNativeView(action) ? true : false;
+
+      case "view:setBounds": {
+        const entry = key ? nativeViews.get(key) : null;
+        if (!entry) throw new Error("Native WebContentsView not found: " + action.id);
+        if (!action.bounds || typeof action.bounds !== "object") {
+          throw new Error("view:setBounds requires a bounds object");
+        }
+        entry.bounds = {
+          x: Number(action.bounds.x) || 0,
+          y: Number(action.bounds.y) || 0,
+          width: Math.max(0, Number(action.bounds.width) || 0),
+          height: Math.max(0, Number(action.bounds.height) || 0)
+        };
+        applyViewBounds(entry.browser, entry.bounds);
+        applyViewVisible(entry.browser, entry.visible, entry.bounds);
+        return true;
+      }
+
+      case "view:setVisible": {
+        const entry = key ? nativeViews.get(key) : null;
+        if (!entry) throw new Error("Native WebContentsView not found: " + action.id);
+        entry.visible = !!action.visible;
+        applyViewVisible(entry.browser, entry.visible, entry.bounds);
+        return entry.visible;
+      }
+
+      case "view:loadURL": {
+        const entry = key ? nativeViews.get(key) : null;
+        if (!entry) throw new Error("Native WebContentsView not found: " + action.id);
+        const url = String(action.url || "").trim();
+        if (!url) throw new Error("view:loadURL requires a non-empty URL");
+        if (typeof entry.browser.fixupAndLoadURIString === "function") {
+          try {
+            entry.browser.fixupAndLoadURIString(url, {
+              triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
+            });
+          } catch (loadError) {
+            // Preserve the existing src fallback when the privileged loader
+            // exists but rejects this particular navigation.
+            entry.browser.setAttribute("src", url);
+          }
+        } else {
+          entry.browser.setAttribute("src", url);
+        }
+        return true;
+      }
+
+      case "view:goBack": {
+        const entry = key ? nativeViews.get(key) : null;
+        if (!entry) throw new Error("Native WebContentsView not found: " + action.id);
+        if (!entry.browser.canGoBack) return false;
+        if (typeof entry.browser.goBack !== "function") {
+          throw new Error("Native browser does not support goBack()");
+        }
+        entry.browser.goBack();
+        return true;
+      }
+
+      case "view:goForward": {
+        const entry = key ? nativeViews.get(key) : null;
+        if (!entry) throw new Error("Native WebContentsView not found: " + action.id);
+        if (!entry.browser.canGoForward) return false;
+        if (typeof entry.browser.goForward !== "function") {
+          throw new Error("Native browser does not support goForward()");
+        }
+        entry.browser.goForward();
+        return true;
+      }
+
+      case "view:reload": {
+        const entry = key ? nativeViews.get(key) : null;
+        if (!entry) throw new Error("Native WebContentsView not found: " + action.id);
+        if (typeof entry.browser.reload !== "function") {
+          throw new Error("Native browser does not support reload()");
+        }
+        entry.browser.reload();
+        return true;
+      }
+
+      case "view:stop": {
+        const entry = key ? nativeViews.get(key) : null;
+        if (!entry) throw new Error("Native WebContentsView not found: " + action.id);
+        if (typeof entry.browser.stop !== "function") {
+          throw new Error("Native browser does not support stop()");
+        }
+        entry.browser.stop();
+        return true;
+      }
+
+      case "view:setUserAgent": {
+        const entry = key ? nativeViews.get(key) : null;
+        if (!entry) throw new Error("Native WebContentsView not found: " + action.id);
+        if (typeof action.userAgent !== "string") {
+          throw new Error("view:setUserAgent requires a string");
+        }
+        try {
+          entry.browser.customUserAgent = action.userAgent;
+        } catch (error) {
+          throw new Error("Could not set native view User-Agent: " + error);
+        }
+        return true;
+      }
+
+      case "view:destroy": {
+        const entry = key ? nativeViews.get(key) : null;
+        // Destroy is intentionally idempotent so a cleanup after a timeout is safe.
+        if (!entry) return true;
+        try {
+          if (entry.progressListener) {
+            entry.browser.removeProgressListener(entry.progressListener);
+          }
+        } catch (error) {
+          log("nativeView removeProgressListener failed id=" + id + ": " + error);
+        }
+        try {
+          if (entry.titleListener) {
+            entry.browser.removeEventListener("DOMTitleChanged", entry.titleListener);
+          }
+        } catch (error) {
+          log("nativeView remove title listener failed id=" + id + ": " + error);
+        }
+        if (entry.browser.parentNode) {
+          entry.browser.parentNode.removeChild(entry.browser);
+        }
+        nativeViews.delete(key);
+        log("Destroyed native view key=" + key + " id=" + id);
+        return true;
+      }
+
+      default:
+        throw new Error("Unknown native view action: " + action.action);
+    }
+  }
+
+  async function reportViewActionResult(action, ok, result, error) {
+    if (!action || typeof action.actionId !== "string" || !action.actionId) return;
+    const response = {
+      actionId: action.actionId,
+      ok: !!ok
+    };
+    if (ok) response.result = result === undefined ? true : result;
+    else response.error = String(error && error.message ? error.message : error);
+
+    try {
+      await sendIpcRequest("newt:viewActionResult", JSON.stringify(response));
+    } catch (sendError) {
+      log("Could not report view action result actionId=" + action.actionId +
+          ": " + sendError);
+    }
+  }
+
+  async function handleWindowAction(action) {
+    if (!action || typeof action !== "object") {
+      throw new Error("Invalid window action payload");
+    }
     log("handleWindowAction: " + action.action + (action.id ? " id=" + action.id : "") +
         (String(action.action || "").indexOf("view:") === 0 && action.id
           ? " key=" + nodeViewKey(action.id) : ""));
+
+    if (typeof action.action === "string" && action.action.indexOf("view:") === 0) {
+      try {
+        const expiresAt = Number(action.expiresAt);
+        if (Number.isFinite(expiresAt) && expiresAt > 0 && Date.now() > expiresAt) {
+          throw new Error("View action expired before execution");
+        }
+        const result = executeNativeViewAction(action);
+        await reportViewActionResult(action, true, result);
+      } catch (error) {
+        log("Native view action failed action=" + action.action +
+            " id=" + action.id + " actionId=" + String(action.actionId || "") +
+            ": " + error);
+        await reportViewActionResult(action, false, null, error);
+      }
+      return;
+    }
+
     switch (action.action) {
       case "setTitle":
         document.documentElement.setAttribute("title", String(action.value));
-        try { window.title = String(action.value); } catch (e) {  }
+        try { window.title = String(action.value); } catch (e) {}
         break;
-      case "minimize": try { window.minimize(); } catch (e) {  } break;
-      case "maximize": try { window.maximize(); } catch (e) {  } break;
-      case "close": try { window.close(); } catch (e) {  } break;
+      case "minimize":
+        try { window.minimize(); } catch (e) { log("minimize failed: " + e); }
+        break;
+      case "maximize":
+        try { window.maximize(); } catch (e) { log("maximize failed: " + e); }
+        break;
+      case "close":
+        try { window.close(); } catch (e) { log("close failed: " + e); }
+        break;
       case "app:setUserAgentFallback":
         if (typeof action.userAgent === "string" && action.userAgent) {
-          try { Services.prefs.setStringPref("general.useragent.override", action.userAgent); } catch (e) {}
+          try {
+            Services.prefs.setStringPref("general.useragent.override", action.userAgent);
+          } catch (e) {
+            log("Could not set fallback User-Agent: " + e);
+          }
         }
         break;
-      case "view:create":
-        createNativeView(action);
+      default:
+        log("Unknown window action: " + String(action.action));
         break;
-      case "view:setBounds": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry) {
-          entry.bounds = action.bounds || entry.bounds;
-          applyViewBounds(entry.browser, entry.bounds);
-          applyViewVisible(entry.browser, entry.visible, entry.bounds);
-        }
-        break;
-      }
-      case "view:setVisible": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry) {
-          entry.visible = !!action.visible;
-          applyViewVisible(entry.browser, entry.visible, entry.bounds);
-        }
-        break;
-      }
-      case "view:loadURL": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry && action.url) {
-          const urlStr = String(action.url);
-          const loadNow = function () {
-            try {
-              if (typeof entry.browser.fixupAndLoadURIString === "function") {
-                entry.browser.fixupAndLoadURIString(urlStr, {
-                  triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
-                });
-              } else {
-                entry.browser.setAttribute("src", urlStr);
-              }
-            } catch (e) {
-              log("view:loadURL failed: " + e);
-              try { entry.browser.setAttribute("src", urlStr); } catch (e2) {}
-            }
-          };
-          setTimeout(loadNow, 0);
-        }
-        break
-      }
-      case "view:goBack": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry) { try { if (entry.browser.canGoBack) entry.browser.goBack(); } catch (e) {} }
-        break;
-      }
-      case "view:goForward": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry) { try { if (entry.browser.canGoForward) entry.browser.goForward(); } catch (e) {} }
-        break;
-      }
-      case "view:reload": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry) { try { entry.browser.reload(); } catch (e) {} }
-        break;
-      }
-      case "view:stop": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry) { try { entry.browser.stop(); } catch (e) {} }
-        break;
-      }
-      case "view:setUserAgent": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry && typeof action.userAgent === "string") {
-          try { entry.browser.customUserAgent = action.userAgent; } catch (e) {}
-        }
-        break;
-      }
-      case "view:destroy": {
-        const entry = nativeViews.get(nodeViewKey(action.id));
-        if (entry) {
-          try { entry.browser.remove(); } catch (e) {}
-          nativeViews.delete(nodeViewKey(action.id));
-        }
-        break;
-      }
-      default: break;
     }
   }
 
@@ -875,16 +1027,35 @@ dump("[NewtJS-PARSE] About to start IIFE\n");
   function startActionPolling() {
     if (actionPollStarted) return;
     actionPollStarted = true;
+    let pollInFlight = false;
+
     function pollNext() {
-      sendIpcRequest("newt:takeWindowAction", "").then(function (raw) {
+      if (pollInFlight) return;
+      pollInFlight = true;
+      let nextDelay = 30;
+
+      sendIpcRequest("newt:takeWindowAction", "").then(async function (raw) {
         if (!raw) return;
+        nextDelay = 0;
         let action;
-        try { action = JSON.parse(raw); } catch (e) { return; }
-        handleWindowAction(action);
-        pollNext();
-      }).catch(function () {});
+        try {
+          action = JSON.parse(raw);
+        } catch (error) {
+          log("Invalid queued window action: " + error);
+          nextDelay = 30;
+          return;
+        }
+        await handleWindowAction(action);
+      }).catch(function (error) {
+        log("Window action polling failed: " + error);
+        nextDelay = 250;
+      }).finally(function () {
+        pollInFlight = false;
+        setTimeout(pollNext, nextDelay);
+      });
     }
-    setInterval(pollNext, 30);
+
+    pollNext();
   }
 
   // ============================================================

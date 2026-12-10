@@ -33,13 +33,53 @@ export interface BrowserWindowConstructorOptions {
   webPreferences?: Record<string, unknown>;
 }
 
+export interface Rectangle {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export class WebContents {
   send(channel: string, ...args: unknown[]): Promise<string>;
+  loadURL(url: string): Promise<void>;
+  goBack(): Promise<void>;
+  goForward(): Promise<void>;
+  reload(): Promise<void>;
+  stop(): Promise<void>;
+  getURL(): string;
+  getTitle(): string;
+  canGoBack(): boolean;
+  canGoForward(): boolean;
+  setUserAgent(userAgent: string): Promise<void>;
+  destroy(): Promise<void>;
+  on(event: NewtWebViewEventName | string, listener: (...args: unknown[]) => void): this;
+  once(event: NewtWebViewEventName | string, listener: (...args: unknown[]) => void): this;
+  off(event: NewtWebViewEventName | string, listener: (...args: unknown[]) => void): this;
+  emit(event: string, ...args: unknown[]): boolean;
+}
+
+export class View {
+  readonly children: View[];
+  setBounds(bounds: Rectangle): Promise<void>;
+  getBounds(): Rectangle;
+  setVisible(visible: boolean): Promise<void>;
+  addChildView(view: View): Promise<boolean>;
+  removeChildView(view: View): Promise<boolean>;
+  on(event: string, listener: (...args: unknown[]) => void): this;
+  once(event: string, listener: (...args: unknown[]) => void): this;
+  off(event: string, listener: (...args: unknown[]) => void): this;
+}
+
+export class WebContentsView extends View {
+  constructor(options?: Record<string, unknown>);
+  readonly webContents: WebContents;
 }
 
 export class BrowserWindow {
   constructor(options?: BrowserWindowConstructorOptions);
   webContents: WebContents;
+  readonly contentView: View;
   loadFile(relativePath: string): Promise<string>;
   loadURL(url: string): Promise<string>;
   setTitle(title: string): Promise<string>;
@@ -69,7 +109,7 @@ export type NewtWebViewEventName =
  * can be used directly from any app page:
  *
  * ```html
- * <newt-webview src="https://example.com" style="width: 100%; height: 100%"></newt-webview>
+ * <newt-webview src="https://example.com" style="flex: 1"></newt-webview>
  * ```
  *
  * The bridge keeps the native browser aligned with the element using
@@ -121,6 +161,7 @@ export interface IpcMainEvent {
 }
 
 export const app: {
+  userAgentFallback: string;
   whenReady(): Promise<void>;
   quit(): void;
   getPath(name: 'home' | 'temp' | 'userData' | 'appPath'): string;

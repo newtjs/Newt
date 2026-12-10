@@ -207,3 +207,32 @@ element script injection or predefine the custom element itself.
 - **Default**: Modern Firefox User-Agent (`Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0`).
 - **Global override**: Set `"newt": { "userAgent": "..." }` in `package.json` or `NEWT_USER_AGENT` / `app.userAgentFallback`.
 - **Per-view override**: Set the `useragent="..."` attribute on `<newt-webview>`.
+
+## `WebContentsView`, `View` & `win.contentView` (Electron-compatible API)
+
+Newt.js `v0.2.0` provides Electron's `WebContentsView` and `View` architecture in the Node.js main process:
+
+```js
+const { app, BrowserWindow, WebContentsView } = require('newt');
+
+app.whenReady().then(() => {
+  const win = new BrowserWindow({ width: 1100, height: 820, preload: 'preload.js' });
+  win.loadFile('src/index.html');
+
+  const view = new WebContentsView();
+  view.setBounds({ x: 0, y: 80, width: 1100, height: 740 });
+  win.contentView.addChildView(view);
+  view.webContents.loadURL('https://www.google.com');
+
+  view.webContents.on('did-finish-load', () => {
+    console.log('Loaded:', view.webContents.getURL(), view.webContents.getTitle());
+  });
+});
+```
+
+### Supported APIs
+- `View`: `setBounds({ x, y, width, height })`, `getBounds()`, `setVisible(visible)`, `addChildView(view)`, `removeChildView(view)`, `children`
+- `WebContentsView`: `new WebContentsView(options?)`, `.webContents`
+- `WebContents`: `loadURL(url)`, `goBack()`, `goForward()`, `reload()`, `stop()`, `getURL()`, `getTitle()`, `canGoBack()`, `canGoForward()`, `setUserAgent(ua)`, `destroy()`
+- Events on `webContents`: `did-start-loading`, `did-finish-load`, `did-navigate`, `page-title-updated`
+- `app.userAgentFallback` and `"newt": { "userAgent": "..." }` in `package.json`

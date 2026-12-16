@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
+<?csp default-src chrome: resource: file: http: https:; script-src chrome: resource: file: 'unsafe-inline' 'unsafe-eval'; style-src chrome: resource: file: http: https: 'unsafe-inline'; img-src chrome: resource: file: data: http: https:; connect-src chrome: resource: file: http: https:; ?>
+<window id="newt-window"
+        title="Newt.js"
+        windowtype="newt:main"
+        windowclass="newtjs"
+        width="1024"
+        height="768"
+        style="margin: 0; padding: 0; background: #1c1815;"
+        xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+        xmlns:html="http://www.w3.org/1999/xhtml">
+
+  <html:script src="chrome://global/content/customElements.js" />
+
+  <html:script src="chrome://newt/content/window.js" />
+
+  <stack id="content-stack" flex="1"
+         style="position: relative; min-width: 0; min-height: 0; overflow: hidden;">
+
+    <browser id="webview"
+             type="content"
+             primary="true"
+             remote="true"
+             maychangeremoteness="true"
+             flex="1"
+             src="about:blank"
+             style="border: none; width: 100%; height: 100%;" />
+
+    <vbox id="newt-view-layer"
+          style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; pointer-events: none; z-index: 20;" />
+
+  </stack>
+</window>

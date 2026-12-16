@@ -1,22 +1,45 @@
 'use strict';
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { once } = require('node:events');
 const { spawnSync } = require('node:child_process');
 
-const packagedConfig = path.join(__dirname, '..', 'runtime.json');
-const repoConfig = path.join(__dirname, '..', '..', '..', 'runtime.json');
+const packageRoot = path.resolve(__dirname, '..');
+const packagedConfig = path.join(packageRoot, 'runtime.json');
+const repoConfig = path.join(packageRoot, '..', '..', 'runtime.json');
 const configPath = fs.existsSync(packagedConfig) ? packagedConfig : repoConfig;
-const runtimeDir = path.join(__dirname, '..', 'runtime');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+
+const runtimeDir = process.env.NEWT_RUNTIME_DIR
+  ? path.resolve(process.env.NEWT_RUNTIME_DIR)
+  : path.join(packageRoot, 'runtime');
+
+const INACTIVITY_MS = 60000;
 
 function releaseUrl(repo, tag, asset) {
   return `https://github.com/${repo}/releases/download/${tag}/${asset}`;
 }
 
-const INACTIVITY_MS = 60000;
+function sha256(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
 
 function formatMB(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1);
@@ -30,20 +53,12 @@ async function download(url, destination, label, attempts = 3) {
       const controller = new AbortController();
       const arm = () => {
         if (timer) clearTimeout(timer);
-        timer = setTimeout(() => {
-          controller.abort(new Error('inactivity timeout'));
-        }, INACTIVITY_MS);
+        timer = setTimeout(() => controller.abort(new Error('inactivity timeout')), INACTIVITY_MS);
       };
 
       arm();
       const response = await fetch(url, { signal: controller.signal });
       arm();
-
-      if (response.status === 404) {
-        clearTimeout(timer);
-        console.warn(`[newt] release asset not published yet: ${url}`);
-        return false;
-      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
       const total = Number(response.headers.get('content-length') || 0);
@@ -68,7 +83,6 @@ async function download(url, destination, label, attempts = 3) {
           }
         }
       }
-
       clearTimeout(timer);
       if (total) {
         process.stdout.write(
@@ -77,106 +91,173 @@ async function download(url, destination, label, attempts = 3) {
       } else {
         process.stdout.write(`\r[newt] Downloading ${label}: ${formatMB(received)} MB\n`);
       }
-
       await new Promise((resolve, reject) => {
         output.on('error', reject);
         output.end(resolve);
       });
-      return true;
+      return;
     } catch (error) {
       if (timer) clearTimeout(timer);
       if (output) output.destroy();
-      console.warn(`[newt] download attempt ${attempt} failed: ${error.message}`);
-      if (attempt === attempts) return false;
+      if (attempt === attempts) throw new Error(`could not download ${label}: ${error.message}`);
       await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
     }
   }
-  return false;
-}
-
-function sha256(filePath) {
-  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
 function extract(archive, destination) {
   fs.mkdirSync(destination, { recursive: true });
   const result = spawnSync('tar', [
-    '-xzf', archive,
-    '-C', destination,
-    '--strip-components=1'
+    '-xzf', archive, '-C', destination, '--strip-components=1'
   ], { stdio: 'inherit' });
-  return result.status === 0;
+  if (result.status !== 0) throw new Error(`failed to extract ${path.basename(archive)}`);
 }
 
-async function installRuntime() {
-  const runtime = config.gecko;
-  const target = path.join(runtimeDir, 'vendor', 'newt-runtime');
-  const firefox = path.join(target, 'bin', 'firefox');
-  const node = path.join(target, 'bin', 'node');
-  const marker = path.join(runtimeDir, '.installed-runtime-tag');
+function validateGecko(dir) {
+  const needed = ['bin/firefox', 'bin/node', 'bin/libxul.so'];
+  return needed.every((name) => {
+    const file = path.join(dir, name);
+    try { return fs.statSync(file).isFile(); } catch (e) { return false; }
+  });
+}
 
-  if (fs.existsSync(firefox) && fs.existsSync(node) &&
-      fs.existsSync(marker) &&
-      fs.readFileSync(marker, 'utf8').trim() === runtime.tag) {
-    return;
-  }
-
-  const archive = path.join(runtimeDir, runtime.asset);
-  const urls = [
-    releaseUrl(runtime.repo, runtime.tag, runtime.asset),
-    releaseUrl(runtime.repo, runtime.tag, 'newt-gecko-linux-x64.tar.gz')
+function validateRuntime(root) {
+  const needed = [
+    'bin/newt',
+    'app/application.ini',
+    'packages/newt/index.js',
+    'vendor/newt-runtime/bin/firefox',
+    'vendor/newt-runtime/bin/node',
+    'vendor/newt-runtime/bin/libxul.so'
   ];
-  let downloaded = false;
-  for (const url of urls) {
-    if (await download(url, archive, 'runtime')) { downloaded = true; break; }
+  const missing = needed.filter((name) => {
+    const file = path.join(root, name);
+    try { return !fs.statSync(file).isFile(); } catch (e) { return true; }
+  });
+  if (missing.length) {
+    throw new Error(`runtime is incomplete; missing: ${missing.join(', ')} (root: ${root})`);
   }
-  if (!downloaded) return;
-
-  if (runtime.sha256 && sha256(archive) !== runtime.sha256) {
-    throw new Error('[newt] runtime SHA256 mismatch');
-  }
-  if (!extract(archive, target)) {
-    throw new Error('[newt] failed to extract runtime');
-  }
-  fs.chmodSync(node, 0o755);
-  if (fs.existsSync(firefox)) fs.chmodSync(firefox, 0o755);
-  fs.writeFileSync(marker, runtime.tag);
-  fs.rmSync(archive, { force: true });
+  return true;
 }
 
-async function installCore() {
-  const core = config.core;
-  const binary = path.join(runtimeDir, 'bin', 'newt');
-  if (fs.existsSync(binary)) return;
+function copyDir(source, destination) {
+  if (!fs.existsSync(source)) return;
+  fs.cpSync(source, destination, { recursive: true, force: true });
+}
 
-  const archive = path.join(runtimeDir, core.asset);
-  const url = `https://github.com/${core.repo}/releases/latest/download/${core.asset}`;
-  if (!(await download(url, archive, 'core'))) return;
-  if (!extract(archive, runtimeDir)) {
-    throw new Error('[newt] failed to extract core runtime');
+async function installGecko() {
+  const target = path.join(runtimeDir, 'vendor', 'newt-runtime');
+  if (validateGecko(target)) return;
+
+  const gecko = config.gecko;
+  if (!gecko.tag || !gecko.asset || !gecko.sha256) {
+    throw new Error('runtime.json does not pin a Gecko tag, asset and SHA256');
   }
-  const extractedBinary = path.join(runtimeDir, 'newt');
-  if (fs.existsSync(extractedBinary) && !fs.existsSync(binary)) {
-    fs.mkdirSync(path.dirname(binary), { recursive: true });
-    fs.renameSync(extractedBinary, binary);
+
+  const tmp = path.join(
+    runtimeDir,
+    `.install-${process.pid}-${Date.now()}`
+  );
+  fs.mkdirSync(tmp, { recursive: true });
+  try {
+    const archive = process.env.NEWT_GECKO_ARCHIVE
+      ? path.resolve(process.env.NEWT_GECKO_ARCHIVE)
+      : path.join(tmp, gecko.asset);
+    if (!process.env.NEWT_GECKO_ARCHIVE) {
+      await download(
+        releaseUrl(gecko.repo, gecko.tag, gecko.asset),
+        archive,
+        'Gecko runtime'
+      );
+    }
+
+    const actual = sha256(archive);
+    if (actual !== gecko.sha256) {
+      throw new Error(
+        `Gecko SHA256 mismatch: expected ${gecko.sha256}, got ${actual}`
+      );
+    }
+
+    const unpacked = path.join(tmp, 'gecko');
+    extract(archive, unpacked);
+    if (!validateGecko(unpacked)) {
+      throw new Error('Gecko archive is missing firefox, node or libxul.so');
+    }
+
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.renameSync(unpacked, target);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
-  fs.chmodSync(binary, 0o755);
-  fs.rmSync(archive, { force: true });
+}
+
+function installCoreAndShell() {
+  const binaryTarget = path.join(runtimeDir, 'bin', 'newt');
+  if (!fs.existsSync(binaryTarget)) {
+    const source = process.env.NEWT_CORE_BINARY
+      ? path.resolve(process.env.NEWT_CORE_BINARY)
+      : path.join(packageRoot, 'bin', 'newt-linux-x64');
+    if (!fs.existsSync(source)) {
+      throw new Error(
+        'compatible native core is missing; set NEWT_CORE_BINARY to a built 1.0.0 launcher'
+      );
+    }
+    fs.mkdirSync(path.dirname(binaryTarget), { recursive: true });
+    fs.copyFileSync(source, binaryTarget);
+    fs.chmodSync(binaryTarget, 0o755);
+  }
+
+  copyDir(path.join(packageRoot, 'app'), path.join(runtimeDir, 'app'));
+
+  const apiTarget = path.join(runtimeDir, 'packages', 'newt');
+  fs.mkdirSync(apiTarget, { recursive: true });
+  for (const name of ['index.js', 'index.d.ts', 'package.json',
+                      'runtime.json', 'LICENSE', 'NOTICE', 'GUIDE.md']) {
+    const source = path.join(packageRoot, name);
+    if (fs.existsSync(source)) {
+      fs.copyFileSync(source, path.join(apiTarget, name));
+    }
+  }
+
+
+
+  const scopedDir = path.join(runtimeDir, 'packages', '@newtjs', 'newt');
+  fs.mkdirSync(scopedDir, { recursive: true });
+  for (const name of ['index.js', 'index.d.ts', 'package.json',
+                      'runtime.json', 'LICENSE', 'NOTICE', 'GUIDE.md']) {
+    const source = path.join(packageRoot, name);
+    if (fs.existsSync(source)) {
+      fs.copyFileSync(source, path.join(scopedDir, name));
+    }
+  }
 }
 
 async function ensureRuntimeInstalled() {
   if (process.env.NEWT_SKIP_DOWNLOAD === '1') {
-    console.warn('[newt] NEWT_SKIP_DOWNLOAD is set, skipping runtime download');
-    return;
+    console.warn('[newt] NEWT_SKIP_DOWNLOAD is set; using the existing runtime as-is');
+    return false;
   }
   try {
-    await installRuntime();
-    await installCore();
+    await installGecko();
+    installCoreAndShell();
+    validateRuntime(runtimeDir);
+    return true;
   } catch (error) {
-    console.warn(`[newt] runtime install warning: ${error.message}`);
+    throw new Error(`[newt] runtime installation failed: ${error.message}`);
   }
 }
 
-module.exports = { ensureRuntimeInstalled };
+module.exports = {
+  ensureRuntimeInstalled,
+  validateRuntime,
+  runtimeDir,
+  config
+};
 
-if (require.main === module) ensureRuntimeInstalled();
+if (require.main === module) {
+  ensureRuntimeInstalled().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+}

@@ -1,4 +1,8 @@
 build/
 vendor/
 *.tar.gz
+*.bak
+__pycache__/
 packages/newt/runtime/
+
+tests/.build/

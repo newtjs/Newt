@@ -3,10 +3,7 @@
     "repo": "newtjs/Newt-Runtime",
     "tag": "v161.0.1-gecko",
     "asset": "newt-runtime-linux-x64.tar.gz",
-    "sha256": ""
+    "sha256": "23ede28a1bbd4f7228f3785c09aa493f4c66a165131e6690e7ae07fcfdedf5d5"
   },
-  "core": {
-    "repo": "newtjs/Newt",
-    "asset": "newt-linux-x64.tar.gz"
-  }
+  "coreStrategy": "embedded: the npm package ships bin/newt-linux-x64 built from this source tree; the installer never downloads a Core release."
 }

@@ -1,6 +1,6 @@
 {
   "name": "@newtjs/newt",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "Node.js runtime API for Newt.js",
   "main": "index.js",
   "types": "index.d.ts",
@@ -8,14 +8,17 @@
     "newt": "bin/cli.js"
   },
   "scripts": {
+    "prepack": "node ./scripts/sync-app.js",
     "postinstall": "node ./scripts/postinstall.js"
   },
   "license": "MIT",
   "files": [
     "bin",
     "scripts",
+    "app",
     "index.js",
     "index.d.ts",
+    "GUIDE.md",
     "runtime.json",
     "LICENSE",
     "NOTICE"

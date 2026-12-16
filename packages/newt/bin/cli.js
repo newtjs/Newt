@@ -5,38 +5,36 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
-const root = path.resolve(__dirname, '..', '..', '..');
-const localBinary = path.join(root, 'build', 'newt');
-const runtimeBinary = path.join(__dirname, '..', 'runtime', 'bin', 'newt');
-const runtimeFirefox = path.join(__dirname, '..', 'runtime', 'vendor',
-                                 'newt-runtime', 'bin', 'firefox');
+const packageRoot = path.resolve(__dirname, '..');
+const runtimeDir = process.env.NEWT_RUNTIME_DIR
+  ? path.resolve(process.env.NEWT_RUNTIME_DIR)
+  : path.join(packageRoot, 'runtime');
+const runtimeBinary = path.join(runtimeDir, 'bin', 'newt');
+
+function fail(message) {
+  console.error(`[newt] ${message}`);
+  process.exit(1);
+}
 
 async function main() {
-  if (!fs.existsSync(localBinary) &&
-      (!fs.existsSync(runtimeBinary) || !fs.existsSync(runtimeFirefox))) {
-    console.warn('[newt] runtime missing, installing it now');
-    const { ensureRuntimeInstalled } = require('../scripts/postinstall.js');
-    await ensureRuntimeInstalled();
-  }
 
-  if (!fs.existsSync(localBinary) && fs.existsSync(runtimeBinary)) {
-    const packageRoot = path.resolve(__dirname, '..');
-    const runtimePackage = path.join(packageRoot, 'runtime', 'packages', 'newt');
-    fs.mkdirSync(runtimePackage, { recursive: true });
-    for (const name of ['index.js', 'index.d.ts', 'package.json',
-                        'runtime.json', 'LICENSE', 'NOTICE']) {
-      const source = path.join(packageRoot, name);
-      if (fs.existsSync(source)) {
-        fs.copyFileSync(source, path.join(runtimePackage, name));
-      }
+  const devBinary = process.env.NEWT_DEV_BINARY
+    ? path.resolve(process.env.NEWT_DEV_BINARY)
+    : '';
+  const binary = devBinary || runtimeBinary;
+
+  if (!fs.existsSync(binary)) {
+    if (devBinary) fail(`NEWT_DEV_BINARY does not exist: ${devBinary}`);
+    try {
+      const { ensureRuntimeInstalled } = require('../scripts/postinstall.js');
+      await ensureRuntimeInstalled();
+    } catch (error) {
+      fail(error.message);
     }
   }
 
-  const candidates = [localBinary, runtimeBinary];
-  const binary = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!binary) {
-    console.error('[newt] native binary not found; install the runtime or set NEWT_SKIP_DOWNLOAD=0');
-    process.exit(1);
+  if (!fs.existsSync(binary)) {
+    fail(`native binary not found at ${binary}; set NEWT_RUNTIME_DIR or NEWT_DEV_BINARY`);
   }
 
   const child = spawn(binary, process.argv.slice(2), {
@@ -47,17 +45,10 @@ async function main() {
   let closed = false;
   child.on('close', (code, signal) => {
     closed = true;
-    if (code === null) {
-      console.error(`${binary} exited with signal ${signal}`);
-      process.exit(1);
-    }
+    if (code === null) fail(`${binary} exited with signal ${signal}`);
     process.exit(code);
   });
-
-  child.on('error', (error) => {
-    console.error(error.message);
-    process.exit(1);
-  });
+  child.on('error', (error) => fail(error.message));
 
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {

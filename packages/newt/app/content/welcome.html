@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Newt.js</title>
+  <style>
+    :root {
+      --bg: #1C1815;
+      --surface: #25201C;
+      --surface-hover: #2F2924;
+      --border: #38302A;
+      --text: #F4F1EE;
+      --muted: #9E958E;
+      --accent: #FACC15;
+      --icon-bg: #2B2520;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 28px 40px 36px;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .version-bar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .version-bar span.sep {
+      color: var(--border);
+    }
+
+    .version-bar strong {
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .hero {
+      position: relative;
+      width: 100%;
+      max-width: 760px;
+      height: 260px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .main-logo {
+      width: 164px;
+      height: 164px;
+      z-index: 2;
+    }
+
+    .bg-icon {
+      position: absolute;
+      color: var(--icon-bg);
+      width: 28px;
+      height: 28px;
+      z-index: 1;
+    }
+
+    .cli-section {
+      width: 100%;
+      max-width: 680px;
+      text-align: center;
+    }
+
+    .cli-label {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin-bottom: 14px;
+    }
+
+    .cli-box {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 20px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88rem;
+      color: var(--text);
+      text-align: left;
+      overflow-x: auto;
+      white-space: nowrap;
+      user-select: text;
+    }
+
+    .cli-box .prompt {
+      color: var(--accent);
+      margin-right: 8px;
+      font-weight: 700;
+    }
+
+    .cli-box .arg {
+      color: var(--accent);
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 44px;
+    }
+
+    .action-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    .action-circle {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text);
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .action-item:hover .action-circle {
+      background-color: var(--surface-hover);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .action-item:hover span {
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+
+  <div class="version-bar">
+    <span>Newt <strong id="v-newt">v1.0.0</strong></span>
+    <span class="sep">|</span>
+    <span>Gecko <strong id="v-gecko">v161.0</strong></span>
+    <span class="sep">|</span>
+    <span>SpiderMonkey <strong id="v-js">ES2026</strong></span>
+    <span class="sep">|</span>
+    <span>OS <strong id="v-os">Linux x64</strong></span>
+  </div>
+
+  <div class="hero">
+    <svg class="bg-icon" style="top: 22px; left: 12%;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline>
+    </svg>
+    <svg class="bg-icon" style="top: 85px; left: 22%;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line>
+    </svg>
+    <svg class="bg-icon" style="bottom: 30px; left: 16%;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path>
+    </svg>
+    <svg class="bg-icon" style="top: 28px; right: 14%;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+    </svg>
+    <svg class="bg-icon" style="bottom: 35px; right: 18%;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline>
+    </svg>
+
+    <svg class="main-logo" xmlns="http://w3.org" viewBox="0 0 256 256" width="256" height="256" fill="none"><path fill="#1c1815" d="M0 0h256v256H0z"/><circle cx="128" cy="128" r="88" stroke="#f4f1ee" stroke-width="9" stroke-opacity=".22"/><path d="M128 40a88 88 0 1 1-76.2 132" stroke="#f4f1ee" stroke-width="11" stroke-linecap="round"/><path d="M128 73c30.4 0 55 24.6 55 55s-24.6 55-55 55c-18.5 0-34.9-9.1-44.8-23.1" stroke="#f4f1ee" stroke-width="11" stroke-linecap="round"/><circle cx="128" cy="128" r="19" fill="#f4f1ee"/><circle cx="79.5" cy="91.5" r="8.5" fill="#f4f1ee"/></svg>
+  </div>
+
+  <div class="cli-section">
+    <p class="cli-label">To run a local app, execute the following command in your terminal:</p>
+    <div class="cli-box">
+      <span class="prompt">$</span><span id="cli-bin">newt</span> <span class="arg">path-to-app</span>
+    </div>
+  </div>
+
+  <div class="actions">
+    <a class="action-item" href="https://github.com/newtjs/Newt" target="_blank">
+      <div class="action-circle">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path>
+        </svg>
+      </div>
+      <span>Repository</span>
+    </a>
+
+    <a class="action-item" href="https://github.com/newtjs/Newt-Runtime" target="_blank">
+      <div class="action-circle">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect>
+          <line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line>
+          <line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line>
+        </svg>
+      </div>
+      <span>Gecko Runtime</span>
+    </a>
+
+    <a class="action-item" href="#docs">
+      <div class="action-circle">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+          <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+        </svg>
+      </div>
+      <span>Docs</span>
+    </a>
+
+    <a class="action-item" href="#demos">
+      <div class="action-circle">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+        </svg>
+      </div>
+      <span>API Demos</span>
+    </a>
+
+    <a class="action-item" href="#bundler">
+      <div class="action-circle">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+        </svg>
+      </div>
+      <span>Bundler</span>
+    </a>
+  </div>
+
+  <script src="chrome://newt/content/welcome.js"></script>
+</body>
+</html>

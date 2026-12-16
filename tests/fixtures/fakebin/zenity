@@ -1,0 +1,5 @@
+#!/bin/sh
+printf '%s\n' "$@" > "${ZENITY_ARGS_FILE:-/tmp/etapa2/zenity-args.txt}"
+multi=0
+for a in "$@"; do [ "$a" = "--multiple" ] && multi=1; done
+if [ "$multi" = "1" ]; then echo "/tmp/etapa2/a.txt:/tmp/etapa2/b.txt"; else echo "/tmp/etapa2/selected.txt"; fi

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>API Probe</title></head>
+<body style="background:#222;color:#eee;font:14px sans-serif">
+<div id="out">waiting</div>
+<script>
+(function () {
+  function boot() {
+    if (!window.api || !window.api.echo) { setTimeout(boot, 50); return; }
+    window.api.echo('🌸á', ['x', 'y'], { n: 1 })
+      .then((result) => window.api.report({ kind: 'echo', result: result }))
+      .catch((e) => window.api.report({ kind: 'echo-error', error: String(e) }));
+  }
+  boot();
+})();
+</script>
+</body></html>

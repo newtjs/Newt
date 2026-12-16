@@ -1,0 +1,300 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const PKG = path.join(ROOT, 'packages', 'newt');
+const VENDOR_GECKO = path.join(ROOT, 'vendor', 'newt-runtime');
+const tmpBase = fs.existsSync('/tmp/opencode') ? '/tmp/opencode' : os.tmpdir();
+const TMP = fs.mkdtempSync(path.join(tmpBase, 'newt-pack-'));
+const results = [];
+process.on('exit', () => {
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
+});
+
+function check(name, fn) {
+  try {
+    fn();
+    results.push(true);
+    console.log('[PKG] PASS ' + name);
+  } catch (error) {
+    results.push(false);
+    console.log('[PKG] FAIL ' + name + ' :: ' + error.message);
+  }
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    encoding: 'utf8',
+    cwd: options.cwd || ROOT,
+    env: Object.assign({}, process.env, {
+      MOZ_ENABLE_WAYLAND: '0',
+      GDK_BACKEND: 'x11',
+      NEWT_SKIP_DOWNLOAD: options.skip === undefined ? '1' : (options.skip ? '1' : '0')
+    }, options.env || {}),
+    timeout: options.timeout || 120000
+  });
+  return {
+    status: result.status,
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
+    output: (result.stdout || '') + (result.stderr || '')
+  };
+}
+
+function must(command, args, options, label) {
+  const result = run(command, args, options);
+  assert.equal(result.status, 0, `${label}: ${result.output.slice(-800)}`);
+  return result;
+}
+
+function findExecutable(dir) {
+  for (const entry of fs.readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    if (fs.statSync(full).isFile()) {
+      try {
+        fs.accessSync(full, fs.constants.X_OK);
+        return full;
+      } catch (e) {}
+    }
+  }
+  throw new Error('no executable found in ' + dir);
+}
+
+
+check('packaged app shell matches app/ (no drift)', () => {
+  function collect(dir, base, out) {
+    for (const entry of fs.readdirSync(dir).sort()) {
+      const full = path.join(dir, entry);
+      const rel = base ? base + '/' + entry : entry;
+      if (entry.endsWith('.bak')) continue;
+      if (fs.statSync(full).isDirectory()) collect(full, rel, out);
+      else out.set(rel, fs.readFileSync(full));
+    }
+    return out;
+  }
+  const source = collect(path.join(ROOT, 'app'), '', new Map());
+  const packaged = collect(path.join(PKG, 'app'), '', new Map());
+  assert.deepEqual([...packaged.keys()].sort(), [...source.keys()].sort(),
+                   'file lists differ');
+  for (const [rel, content] of source) {
+    assert.ok(content.equals(packaged.get(rel)), 'content differs: ' + rel);
+  }
+});
+
+
+let packed;
+check('npm pack --dry-run manifest', () => {
+  const result = must('npm', ['pack', '--dry-run', '--json'], { cwd: PKG }, 'npm pack --dry-run');
+  packed = JSON.parse(result.stdout)[0];
+  assert.equal(packed.name, '@newtjs/newt');
+  assert.equal(packed.version, '1.0.0');
+  const files = packed.files.map((f) => f.path);
+  for (const required of [
+    'bin/cli.js', 'bin/newt-linux-x64', 'scripts/postinstall.js',
+    'app/application.ini', 'index.js', 'index.d.ts', 'GUIDE.md',
+    'runtime.json', 'LICENSE', 'NOTICE'
+  ]) {
+    assert.ok(files.includes(required), 'missing ' + required);
+  }
+  assert.ok(!files.some((f) => f.endsWith('.bak')), 'contains .bak file');
+  assert.ok(!files.some((f) => /(^|\/)firefox($|\/)/.test(f)), 'contains Gecko binary');
+});
+
+let tarball;
+check('npm pack real tarball contents', () => {
+  const dest = path.join(TMP, 'tarballs');
+  fs.mkdirSync(dest, { recursive: true });
+  const result = must('npm', ['pack', '--json', '--pack-destination', dest],
+                      { cwd: PKG }, 'npm pack');
+  const info = JSON.parse(result.stdout)[0];
+  tarball = path.join(dest, info.filename);
+  assert.ok(fs.existsSync(tarball));
+  const list = must('tar', ['-tzf', tarball], {}, 'tar -tzf').stdout;
+  assert.ok(list.includes('package/bin/newt-linux-x64'));
+  assert.ok(list.includes('package/app/application.ini'));
+  assert.ok(!list.includes('.bak'));
+  assert.ok(!list.includes('firefox'));
+});
+
+
+check('checksum mismatch fails explicitly', () => {
+  const badRoot = path.join(TMP, 'bad-runtime');
+  const badArchive = path.join(TMP, 'bad.tar.gz');
+  fs.writeFileSync(badArchive, 'not a gecko archive');
+  const result = run('node', ['scripts/postinstall.js'], {
+    cwd: PKG,
+    skip: false,
+    env: { NEWT_RUNTIME_DIR: badRoot, NEWT_GECKO_ARCHIVE: badArchive }
+  });
+  assert.notEqual(result.status, 0);
+  assert.ok(/SHA256 mismatch/.test(result.output), result.output.slice(-500));
+});
+
+check('NEWT_SKIP_DOWNLOAD is a documented exception', () => {
+  const skipRoot = path.join(TMP, 'skip-runtime');
+  const result = run('node', ['scripts/postinstall.js'], {
+    cwd: PKG,
+    skip: true,
+    env: { NEWT_RUNTIME_DIR: skipRoot }
+  });
+  assert.equal(result.status, 0, result.output.slice(-500));
+  assert.ok(!fs.existsSync(path.join(skipRoot, 'bin', 'newt')));
+});
+
+
+const runtimeRoot = path.join(TMP, 'runtime with spaces');
+check('NEWT_RUNTIME_DIR installs a complete runtime', () => {
+  fs.mkdirSync(path.join(runtimeRoot, 'vendor'), { recursive: true });
+  fs.symlinkSync(VENDOR_GECKO, path.join(runtimeRoot, 'vendor', 'newt-runtime'), 'dir');
+  must('node', ['scripts/postinstall.js'], {
+    cwd: PKG,
+    skip: false,
+    env: { NEWT_RUNTIME_DIR: runtimeRoot }
+  }, 'postinstall');
+  const validate = require(path.join(PKG, 'scripts', 'postinstall.js'));
+
+
+  for (const rel of [
+    'bin/newt', 'app/application.ini', 'packages/newt/index.js',
+    'packages/@newtjs/newt/index.js',
+    'vendor/newt-runtime/bin/firefox', 'vendor/newt-runtime/bin/node',
+    'vendor/newt-runtime/bin/libxul.so'
+  ]) {
+    assert.ok(fs.existsSync(path.join(runtimeRoot, rel)), 'missing ' + rel);
+  }
+  assert.ok(validate.config.gecko.tag === 'v161.0.1-gecko');
+  assert.ok(validate.config.gecko.sha256.length === 64);
+});
+
+
+const installDir = path.join(TMP, 'consumer install');
+const appDir = path.join(installDir, 'Mi App');
+check('clean npm install from tarball', () => {
+  fs.mkdirSync(installDir, { recursive: true });
+  fs.writeFileSync(path.join(installDir, 'package.json'),
+                   JSON.stringify({ name: 'consumer', version: '1.0.0' }) + '\n');
+  const result = must('npm', ['install', '--offline', '--no-audit', '--no-fund', tarball], {
+    cwd: installDir,
+    skip: false,
+    env: { NEWT_RUNTIME_DIR: runtimeRoot, npm_config_offline: 'true' }
+  }, 'npm install');
+  assert.ok(fs.existsSync(path.join(installDir, 'node_modules', '@newtjs', 'newt', 'index.js')));
+});
+
+check('newt init in a path with spaces', () => {
+  const result = must(path.join(installDir, 'node_modules', '.bin', 'newt'),
+                      ['init', appDir], {
+    cwd: installDir, skip: false,
+    env: { NEWT_RUNTIME_DIR: runtimeRoot }
+  }, 'newt init');
+  assert.ok(fs.existsSync(path.join(appDir, 'main.js')));
+  assert.ok(fs.existsSync(path.join(appDir, 'src', 'index.html')));
+  assert.ok(/1\.0\.0/.test(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8')));
+});
+
+check('both module names resolve in installed app', () => {
+  fs.writeFileSync(path.join(appDir, 'main.js'), `'use strict';
+const a = require('newt');
+const b = require('@newtjs/newt');
+console.log('[PKG] modules ' + (a.app && b.app ? 'ok' : 'bad'));
+const w = new a.BrowserWindow({ title: 'Packaging Probe', width: 320, height: 240 });
+w.loadFile('src/index.html');
+// Real initialization signal, not a fixed delay: the launcher writes the
+// Desktop Entry once the window configuration arrives. Wait for the file
+// to appear in the test HOME, then quit.
+const fsx = require('node:fs');
+const osx = require('node:os');
+const pathx = require('node:path');
+const desktopDir = pathx.join(osx.homedir(), '.local', 'share', 'applications');
+const started = Date.now();
+const timer = setInterval(() => {
+  let found = false;
+  try {
+    found = fsx.readdirSync(desktopDir).some((n) => n.endsWith('.desktop'));
+  } catch (e) {}
+  if (found || Date.now() - started > 60000) {
+    clearInterval(timer);
+    a.app.quit();
+  }
+}, 200);
+`);
+  const result = must(path.join(installDir, 'node_modules', '.bin', 'newt'), ['.'], {
+    cwd: appDir, skip: false, timeout: 90000,
+    env: { NEWT_RUNTIME_DIR: runtimeRoot, HOME: path.join(TMP, 'home-installed') }
+  }, 'installed app');
+  assert.ok(result.output.includes('[PKG] modules ok'), result.output.slice(-800));
+});
+
+check('newt build produces a self-contained dist', () => {
+  const result = must(path.join(installDir, 'node_modules', '.bin', 'newt'),
+                      ['build', appDir], {
+    cwd: installDir, skip: false, timeout: 120000,
+    env: { NEWT_RUNTIME_DIR: runtimeRoot }
+  }, 'newt build');
+  assert.ok(result.output.includes('Build ready'), result.output.slice(-500));
+});
+
+let builtBinary;
+check('built app runs without repo or NEWT_RUNTIME_DIR', () => {
+  const distRoot = path.join(appDir, 'dist');
+  const appName = fs.readdirSync(distRoot)[0];
+  builtBinary = findExecutable(path.join(distRoot, appName));
+  fs.mkdirSync(path.join(TMP, 'elsewhere'), { recursive: true });
+  const result = must(builtBinary, [], {
+    cwd: path.join(TMP, 'elsewhere'),
+    skip: false,
+    timeout: 90000,
+    env: { HOME: path.join(TMP, 'home-built') }
+  }, 'built app');
+  assert.ok(result.output.includes('[PKG] modules ok'), result.output.slice(-800));
+  assert.ok(result.output.includes('Mode: Node.js'));
+});
+
+check('desktop entry is escaped and unique', () => {
+  const desktopDir = path.join(TMP, 'home-built', '.local', 'share', 'applications');
+  const files = fs.readdirSync(desktopDir).filter((f) => f.endsWith('.desktop'));
+  assert.equal(files.length, 1, files.join(','));
+  const content = fs.readFileSync(path.join(desktopDir, files[0]), 'utf8');
+  assert.ok(/^Exec="[^\n]+" %u$/m.test(content), content);
+  assert.ok(!/Exec=[^"]/.test(content));
+  const validator = spawnSync('desktop-file-validate',
+                              [path.join(desktopDir, files[0])], { encoding: 'utf8' });
+  if (validator.error && validator.error.code === 'ENOENT') {
+    console.log('[PKG] SKIP desktop-file-validate not installed');
+  } else {
+    assert.equal(validator.status, 0, validator.stderr);
+  }
+});
+
+check('ELF dependencies have no missing libraries', () => {
+  const libxul = path.join(runtimeRoot, 'vendor', 'newt-runtime', 'bin', 'libxul.so');
+  const geckoBin = path.join(runtimeRoot, 'vendor', 'newt-runtime', 'bin');
+  for (const file of [builtBinary, libxul]) {
+    const result = spawnSync('ldd', [file], {
+      encoding: 'utf8',
+      env: Object.assign({}, process.env, { LD_LIBRARY_PATH: geckoBin })
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!/not found/.test(result.stdout), file + ': ' + result.stdout);
+  }
+});
+
+check('no Gecko 162 or latest reference in distributed files', () => {
+  const haystack = [
+    'runtime.json', 'packages/newt/runtime.json', 'README.md',
+    'packages/newt/GUIDE.md', 'packages/newt/package.json',
+    'app/application.ini', 'CMakeLists.txt'
+  ].map((rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')).join('\n');
+  assert.ok(!/releases\/latest/.test(haystack));
+  assert.ok(!/v?162\.0/.test(haystack));
+  assert.ok(/v161\.0\.1-gecko/.test(haystack));
+});
+
+const passed = results.filter(Boolean).length;
+console.log(`[PKG] SUMMARY ${passed}/${results.length} PASS`);
+if (passed !== results.length) process.exit(1);

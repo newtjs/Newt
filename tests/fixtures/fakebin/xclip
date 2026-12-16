@@ -1,0 +1,6 @@
+#!/bin/sh
+CLIP_FILE="${CLIP_FILE:-/tmp/etapa2/clip.txt}"
+for a in "$@"; do
+  if [ "$a" = "-o" ]; then cat "$CLIP_FILE" 2>/dev/null; exit 0; fi
+done
+cat > "$CLIP_FILE"

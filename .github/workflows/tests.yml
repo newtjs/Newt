@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake libgtk-3-dev libx11-dev libxtst-dev \
+            xvfb dbus python3 gcc openbox \
+            libasound2t64 libdbus-glib-1-2 libxcb-shape0 \
+            libxcb-xfixes0 libxkbcommon0 libxrandr2
+
+      - name: Fetch Gecko runtime (pinned v161.0.1-gecko)
+        run: bash scripts/fetch-gecko.sh
+
+      - name: Build Muonic launcher
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+
+      - name: Run tests (unit + integration) under Xvfb
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" dbus-run-session -- bash -c 'openbox >/dev/null 2>&1 & sleep 2; bash tests/run-all.sh all'

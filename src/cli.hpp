@@ -158,7 +158,7 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
     WriteFile(target / "package.json",
         "{\n"
         "  \"name\": \"" + name + "\",\n"
-        "  \"version\": \"0.1.0\",\n"
+        "  \"version\": \"1.0.0\",\n"
         "  \"main\": \"main.js\",\n"
         "  \"scripts\": {\n"
         "    \"start\": \"newt .\"\n"
@@ -317,6 +317,20 @@ inline void CopyTree(const fs::path& source, const fs::path& destination) {
                                   fs::copy_options::overwrite_existing, ec);
 }
 
+
+
+inline void RemoveInternalBackups(const fs::path& root) {
+    std::error_code ec;
+    if (!fs::exists(root, ec)) return;
+    for (fs::recursive_directory_iterator it(root, ec), end; it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (!it->is_directory(ec) && name.size() > 4 &&
+            name.compare(name.size() - 4, 4, ".bak") == 0) {
+            fs::remove(it->path(), ec);
+        }
+    }
+}
+
 inline void CopyProject(const fs::path& source, const fs::path& destination,
                         const std::vector<std::string>& patterns,
                         const fs::path& relative = fs::path()) {
@@ -386,6 +400,8 @@ inline bool HandleBuild(int argc, char* argv[], const fs::path& exePath,
     }
     CopyTree(repoRoot / "app", output / "app");
     CopyTree(repoRoot / "packages", output / "packages");
+    RemoveInternalBackups(output / "app");
+    RemoveInternalBackups(output / "packages");
 
     
 

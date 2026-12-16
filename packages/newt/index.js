@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const EventEmitter = require('node:events');
 const { spawnSync } = require('node:child_process');
 const vm = require('node:vm');
+const { StringDecoder } = require('node:string_decoder');
 
 const SOCKET = process.env.NEWT_IPC_SOCKET || '';
 const WORKER_SOCKET = process.env.NEWT_IPC_WORKER_SOCKET || '';
@@ -24,6 +25,8 @@ class IpcConnection {
     this.pending = new Map();
     this.listeners = new Map();
     this.buffer = '';
+    this._decoder = new StringDecoder('utf8');
+    this._decoderEnded = false;
     this.connected = false;
     this.onRequest = null;
     this.ready = new Promise((resolve, reject) => {
@@ -42,9 +45,11 @@ class IpcConnection {
       this._rejectReady(new Error('NEWT_IPC_TOKEN is not set'));
       return;
     }
+    this._resetInputState();
     this.socket = net.createConnection(this.socketPath);
     this.socket.on('connect', () => {
       this.connected = true;
+      this._resetInputState();
       this.socket.write(JSON.stringify({ auth: TOKEN }) + '\n');
       this._resolveReady();
     });
@@ -52,7 +57,9 @@ class IpcConnection {
       if (!this.connected) this._rejectReady(err);
       this._rejectAll(err);
     });
+    this.socket.on('end', () => this._finishInput());
     this.socket.on('close', () => {
+      this._finishInput();
       this.connected = false;
       this._rejectAll(new Error('Newt IPC disconnected'));
     });
@@ -64,52 +71,82 @@ class IpcConnection {
     this.pending.clear();
   }
 
+  _resetInputState() {
+    this.buffer = '';
+    this._decoder = new StringDecoder('utf8');
+    this._decoderEnded = false;
+  }
+
+
+
+
+  _finishInput() {
+    if (this._decoderEnded) return;
+    this._decoderEnded = true;
+    try { this.buffer += this._decoder.end(); } catch (e) {}
+    this._drainLines(true);
+    this._resetInputState();
+  }
+
   _onData(chunk) {
-    this.buffer += chunk.toString('utf8');
+
+
+    this.buffer += this._decoder.write(chunk);
+    this._drainLines(false);
+  }
+
+  _drainLines(flushLast) {
     let newline;
     while ((newline = this.buffer.indexOf('\n')) >= 0) {
       const line = this.buffer.slice(0, newline);
       this.buffer = this.buffer.slice(newline + 1);
-      if (!line.trim()) continue;
+      if (line.trim()) this._handleLine(line);
+    }
+    if (flushLast && this.buffer.trim()) {
+      const line = this.buffer;
+      this.buffer = '';
+      this._handleLine(line);
+    }
+  }
 
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch (e) {
-        continue;
+  _handleLine(line) {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch (e) {
+      return;
+    }
+
+    if (this.outgoing && this.pending.has(message.id) &&
+        ('ok' in message)) {
+      const entry = this.pending.get(message.id);
+      this.pending.delete(message.id);
+      if (message.ok) entry.resolve(message.result);
+      else entry.reject(Object.assign(new Error(message.error), {
+        code: 'NEWT_IPC_ERROR'
+      }));
+      return;
+    }
+
+    if (typeof message.channel === 'string' && !('ok' in message) &&
+        this.listeners.has(message.channel)) {
+      const listeners = this.listeners.get(message.channel);
+      for (const listener of [...listeners]) {
+        try { listener(message.data); } catch (e) { console.error(e); }
       }
+      return;
+    }
 
-      if (this.outgoing && this.pending.has(message.id) &&
-          ('ok' in message)) {
-        const entry = this.pending.get(message.id);
-        this.pending.delete(message.id);
-        if (message.ok) entry.resolve(message.result);
-        else entry.reject(Object.assign(new Error(message.error), {
-          code: 'NEWT_IPC_ERROR'
-        }));
-        continue;
-      }
-
-      if (typeof message.channel === 'string' && !('ok' in message) &&
-          this.listeners.has(message.channel)) {
-        const listeners = this.listeners.get(message.channel);
-        for (const listener of [...listeners]) {
-          try { listener(message.data); } catch (e) { console.error(e); }
-        }
-        continue;
-      }
-
-      if (!this.outgoing && this.onRequest) {
-        Promise.resolve(this.onRequest(message)).then((response) => {
-          this._write(Object.assign({ id: message.id }, response));
-        }).catch((error) => {
-          this._write({
-            id: message.id,
-            ok: false,
-            error: String(error && error.message ? error.message : error)
-          });
+    if (!this.outgoing && this.onRequest) {
+      Promise.resolve(this.onRequest(message)).then((response) => {
+        this._write(Object.assign({ id: message.id }, response));
+      }).catch((error) => {
+        this._write({
+          id: message.id,
+          ok: false,
+          error: String(error && error.message ? error.message : error)
         });
-      }
+      });
     }
   }
 
@@ -153,14 +190,6 @@ class IpcConnection {
     this.listeners.get(channel).delete(listener);
   }
 
-  once(channel, listener) {
-    const wrapped = (data) => {
-      this.off(channel, wrapped);
-      listener(data);
-    };
-    this.on(channel, wrapped);
-  }
-
   emit(channel, data) {
     if (!this.listeners.has(channel)) return;
     for (const listener of [...this.listeners.get(channel)]) {
@@ -182,6 +211,8 @@ function readPackageJson() {
   }
 }
 
+let appQuitting = false;
+
 const app = new EventEmitter();
 
 Object.assign(app, {
@@ -191,8 +222,16 @@ Object.assign(app, {
   },
 
   quit() {
+    if (appQuitting) return;
+    appQuitting = true;
+    try { app.emit('before-quit'); } catch (e) { console.error(e); }
     mainConnection.request('newt:quit', '').catch(() => {});
-    setTimeout(() => process.exit(0), 50);
+
+
+
+
+
+    setTimeout(() => process.exit(0), 15000);
   },
 
   getPath(name) {
@@ -207,7 +246,7 @@ Object.assign(app, {
   },
 
   getVersion() {
-    return readPackageJson().version || '0.1.0';
+    return readPackageJson().version || '1.0.0';
   },
 
   getName() {
@@ -241,7 +280,11 @@ if (userAgentFallback) {
 }
 
 workerConnection.on('newt:appEvent', (data) => {
-  app.emit(decodePayload(data));
+  const name = decodePayload(data);
+
+
+  if (name === 'closed' && activeBrowserWindow) activeBrowserWindow._emitClosedOnce();
+  app.emit(name);
 });
 
 workerConnection.on('newt:rendererEvent', (raw) => {
@@ -250,6 +293,312 @@ workerConnection.on('newt:rendererEvent', (raw) => {
   mainConnection.emit(payload.channel, encodePayload(payload.args || []));
 });
 
+
+
+
+
+const MENU_TYPES = ['normal', 'separator', 'checkbox', 'radio', 'submenu'];
+const MENU_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const MENU_ROUTING_RE = /^[A-Za-z0-9_.:-]{1,96}$/;
+const MENU_UNSUPPORTED = [
+  'role', 'accelerator', 'registerAccelerator', 'icon', 'sublabel',
+  'toolTip', 'toolTipPosition', 'action'
+];
+const CONTEXT_STRING_FIELDS = [
+  'linkURL', 'linkText', 'linkProtocol', 'pageURL', 'frameURL', 'srcURL',
+  'titleText', 'altText', 'suggestedFilename', 'referrerPolicy', 'frameCharset'
+];
+const CONTEXT_NUMBER_FIELDS = ['x', 'y', 'screenX', 'screenY', 'frameId'];
+const CONTEXT_CHOICES = {
+  menuSourceType: ['none', 'mouse', 'keyboard', 'touch', 'pen'],
+  mediaType: ['none', 'image', 'audio', 'video', 'canvas']
+};
+const CONTEXT_FLAG_FIELDS = {
+  editFlags: ['canUndo', 'canRedo', 'canCut', 'canCopy', 'canPaste', 'canDelete', 'canSelectAll'],
+  mediaFlags: ['inError', 'isPaused', 'isMuted', 'isLooping']
+};
+
+const openMenus = new Map();
+let nextMenuId = 1;
+let nextRoutingId = 1;
+
+function menuString(value, max) {
+  if (value === null || value === undefined) return '';
+  let text = String(value);
+  if (text.length > max) text = text.slice(0, max);
+  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+}
+
+function menuNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function menuChoice(choices, value, fallback) {
+  const text = typeof value === 'string' ? value : '';
+  return choices.indexOf(text) >= 0 ? text : fallback;
+}
+
+function menuFlags(names, raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const flags = {};
+  names.forEach((name) => { flags[name] = !!source[name]; });
+  return flags;
+}
+
+
+
+function sanitizeContextParams(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const params = {
+    x: menuNumber(source.x, 0),
+    y: menuNumber(source.y, 0),
+    screenX: menuNumber(source.screenX, 0),
+    screenY: menuNumber(source.screenY, 0),
+    menuSourceType: menuChoice(CONTEXT_CHOICES.menuSourceType, source.menuSourceType, 'none'),
+    linkURL: '', linkText: '', linkProtocol: '', pageURL: '', frameURL: '',
+    srcURL: '', titleText: '', altText: '', suggestedFilename: '', referrerPolicy: '',
+    selectionText: menuString(source.selectionText, 64 * 1024),
+    mediaType: menuChoice(CONTEXT_CHOICES.mediaType, source.mediaType, 'none'),
+    hasImageContents: !!source.hasImageContents,
+    isEditable: !!source.isEditable,
+    spellcheckEnabled: !!source.spellcheckEnabled,
+    formControlType: menuString(source.formControlType, 64) || 'none',
+    editFlags: menuFlags(CONTEXT_FLAG_FIELDS.editFlags, source.editFlags),
+    mediaFlags: menuFlags(CONTEXT_FLAG_FIELDS.mediaFlags, source.mediaFlags),
+    frameCharset: menuString(source.frameCharset, 64),
+    frameId: menuNumber(source.frameId, 0),
+    isTopLevelFrame: !!source.isTopLevelFrame,
+    target: null
+  };
+  CONTEXT_STRING_FIELDS.forEach((name) => {
+    params[name] = menuString(source[name], 4096);
+  });
+  const target = source.target && typeof source.target === 'object' ? source.target : null;
+  if (target && target.kind === 'view') {
+    params.target = { kind: 'view', viewId: menuNumber(target.viewId, 0) };
+  }
+  return params;
+}
+
+class MenuItem {
+  constructor(options = {}) {
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new TypeError('MenuItem options must be an object');
+    }
+    const unsupported = MENU_UNSUPPORTED.filter((key) => Object.prototype.hasOwnProperty.call(options, key));
+    if (unsupported.length) {
+      throw new Error(`MenuItem option(s) not supported in this version: ${unsupported.join(', ')}`);
+    }
+    const type = menuChoice(MENU_TYPES, options.type, 'normal');
+    if (options.id !== undefined && options.id !== null &&
+        (typeof options.id !== 'string' || !MENU_ID_RE.test(options.id))) {
+      throw new TypeError('MenuItem.id must be 1-64 characters: A-Z a-z 0-9 _ . : -');
+    }
+    this.id = typeof options.id === 'string' ? options.id : null;
+    this.label = menuString(options.label, 1024);
+    this.type = type;
+    this.enabled = options.enabled !== false;
+    this.visible = options.visible !== false;
+    this.checked = !!options.checked;
+    this.click = typeof options.click === 'function' ? options.click : null;
+    this.submenu = null;
+    this._routingId = null;
+
+    if (options.submenu !== undefined && options.submenu !== null) {
+      if (options.submenu instanceof Menu) {
+        this.submenu = options.submenu;
+      } else if (Array.isArray(options.submenu)) {
+        this.submenu = Menu.buildFromTemplate(options.submenu);
+      } else {
+        throw new TypeError('MenuItem.submenu must be a Menu or an array of item options');
+      }
+    }
+  }
+
+  _serialize(registry, depth) {
+    if (depth > 4) throw new Error('Menu nesting is limited to 4 levels');
+    this._routingId = 'i' + (nextRoutingId++);
+    const item = {
+      id: this.id,
+      label: this.label,
+      type: this.type,
+      enabled: this.enabled,
+      visible: this.visible,
+      checked: this.checked,
+      routingId: this._routingId
+    };
+    if (registry) registry.set(this._routingId, this);
+    if (this.submenu) item.submenu = this.submenu._serializeItems(registry, depth + 1);
+    return item;
+  }
+}
+
+class Menu extends EventEmitter {
+  constructor() {
+    super();
+    this.items = [];
+    this._openMenuId = null;
+  }
+
+  static buildFromTemplate(template) {
+    if (!Array.isArray(template)) throw new TypeError('Menu template must be an array');
+    const menu = new Menu();
+    const ids = new Set();
+    template.forEach((spec) => {
+      const item = spec instanceof MenuItem ? spec : new MenuItem(spec);
+      if (item.id) {
+        if (ids.has(item.id)) throw new Error(`Duplicate MenuItem id: ${item.id}`);
+        ids.add(item.id);
+      }
+      menu.append(item);
+    });
+    return menu;
+  }
+
+  append(item) {
+    if (!(item instanceof MenuItem)) throw new TypeError('Menu.append expects a MenuItem');
+    this.items.push(item);
+    return this;
+  }
+
+  insert(position, item) {
+    if (!(item instanceof MenuItem)) throw new TypeError('Menu.insert expects a MenuItem');
+    const index = Math.max(0, Math.min(this.items.length, Math.trunc(Number(position) || 0)));
+    this.items.splice(index, 0, item);
+    return this;
+  }
+
+  remove(item) {
+    const index = this.items.indexOf(item);
+    if (index >= 0) this.items.splice(index, 1);
+    return this;
+  }
+
+  getMenuItemById(id) {
+    const target = String(id || '');
+    function find(items) {
+      for (const item of items) {
+        if (item.id === target) return item;
+        if (item.submenu) {
+          const found = find(item.submenu.items);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+    return find(this.items);
+  }
+
+  _serializeItems(registry, depth) {
+    if (!Array.isArray(this.items) || this.items.length > 100) {
+      throw new Error('A menu can contain at most 100 items');
+    }
+    return this.items.map((item) => item._serialize(registry, depth || 0));
+  }
+
+  popup(options = {}) {
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new TypeError('Menu.popup options must be an object');
+    }
+    const unsupported = ['callback', 'positioningItem', 'sourceType'].filter(
+      (key) => Object.prototype.hasOwnProperty.call(options, key)
+    );
+    if (unsupported.length) {
+      throw new Error(`Menu.popup option(s) not supported in this version: ${unsupported.join(', ')}`);
+    }
+
+    const menuId = `menu-${process.pid}-${nextMenuId++}`;
+    const registry = new Map();
+    const payload = {
+      action: 'menu:popup',
+      menuId: menuId,
+      items: this._serializeItems(registry, 0)
+    };
+    if (Number.isFinite(options.screenX)) payload.screenX = Number(options.screenX);
+    if (Number.isFinite(options.screenY)) payload.screenY = Number(options.screenY);
+    if (Number.isFinite(options.x)) payload.x = Number(options.x);
+    if (Number.isFinite(options.y)) payload.y = Number(options.y);
+
+    const state = {
+      menuId: menuId,
+      menu: this,
+      registry: registry,
+      window: options.window || null,
+      timer: null
+    };
+    state.timer = setTimeout(() => {
+      handleMenuEvent({ type: 'closed', menuId: menuId, selected: null });
+    }, 11 * 60 * 1000);
+    if (typeof state.timer.unref === 'function') state.timer.unref();
+    openMenus.set(menuId, state);
+    this._openMenuId = menuId;
+    this.emit('menu-will-show');
+
+    const payloadJson = JSON.stringify(payload);
+
+    mainConnection.request('newt:windowAction', payloadJson).catch((error) => {
+      handleMenuEvent({ type: 'closed', menuId: menuId, selected: null });
+      console.error('[newt] menu.popup failed:', error);
+    });
+  }
+
+  closePopup() {
+    const menuId = this._openMenuId;
+    if (!menuId || !openMenus.has(menuId)) return;
+    mainConnection.request('newt:windowAction', JSON.stringify({
+      action: 'menu:closePopup',
+      menuId: menuId
+    })).catch(() => {});
+  }
+}
+
+function handleMenuEvent(raw) {
+  if (!raw || typeof raw !== 'object' || raw.type !== 'closed') return;
+  const menuId = typeof raw.menuId === 'string' && MENU_ROUTING_RE.test(raw.menuId)
+    ? raw.menuId : '';
+  if (!menuId) return;
+  const state = openMenus.get(menuId);
+  if (!state) return;
+  openMenus.delete(menuId);
+  if (state.timer) clearTimeout(state.timer);
+
+
+
+  const selected = raw.selected && typeof raw.selected === 'object' ? raw.selected : null;
+  if (selected && MENU_ROUTING_RE.test(String(selected.routingId || ''))) {
+    const item = state.registry.get(String(selected.routingId));
+    if (item) {
+
+
+
+      if (typeof selected.checked === 'boolean') {
+        item.checked = selected.checked;
+        if (item.type === 'radio' && item.checked) {
+          const uncheckSiblings = (list) => {
+            for (const sib of list) {
+              if (sib !== item && sib.type === 'radio') sib.checked = false;
+              if (sib.submenu) uncheckSiblings(sib.submenu.items);
+            }
+          };
+          uncheckSiblings(state.menu.items);
+        }
+      }
+      if (typeof item.click === 'function') {
+        try { item.click(item, state.window); }
+        catch (error) { console.error('[newt] MenuItem click failed:', error); }
+      }
+    }
+  }
+  if (state.menu._openMenuId === menuId) state.menu._openMenuId = null;
+  state.menu.emit('menu-will-close');
+}
+
+app.on('closed', () => {
+  Array.from(openMenus.keys()).forEach((menuId) => {
+    handleMenuEvent({ type: 'closed', menuId: menuId, selected: null });
+  });
+});
 
 
 let nextViewId = 1;
@@ -286,9 +635,9 @@ function handleLateViewActionResult(expired, response) {
   if (!response || response.ok !== true) return;
 
   if (expired.action === 'view:create') {
-    // A create that completed after its caller timed out must not leave an
-    // unowned native browser behind. An explicit destroy already queued by
-    // the application takes precedence and will perform the same cleanup.
+
+
+
     if (view && view._destroyPromise) return;
     if (view) view._state = 'destroying';
     sendViewAction('view:destroy', { id: Number(expired.viewId) })
@@ -305,8 +654,8 @@ function handleLateViewActionResult(expired, response) {
     return;
   }
 
-  // A late successful non-lifecycle operation resolves an indeterminate
-  // operation state when the native view is still known to exist.
+
+
   if (view && view._created && view._state === 'failed') {
     view._state = 'created';
     view._uncertain = false;
@@ -400,8 +749,8 @@ function sendViewAction(action, payload = {}) {
       reject
     });
 
-    // This acknowledgement means only that C++ accepted the action into its
-    // queue. The promise is resolved exclusively by newt:viewActionResult.
+
+
     mainConnection.request('newt:windowAction', JSON.stringify(message))
       .catch((error) => {
         const pending = pendingViewActions.get(actionId);
@@ -413,9 +762,526 @@ function sendViewAction(action, payload = {}) {
   });
 }
 
-class WebContents extends EventEmitter {
-  constructor(viewId = null) {
+
+
+
+
+const SESSION_ID_BASE = 100000;
+
+
+
+let nextTempUserContextId = 1000000000 + Math.floor(Math.random() * 1000000000);
+let sessionRegistryLoaded = false;
+let sessionRegistry = {};
+const sessionsByPartition = new Map();
+const sessionsByUserContextId = new Map();
+
+function loadSessionRegistry() {
+  if (sessionRegistryLoaded) return;
+  sessionRegistryLoaded = true;
+  try {
+    const file = path.join(app.getPath('userData'), 'sessions.json');
+    if (fs.existsSync(file)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          sessionRegistry = parsed;
+        }
+      } catch (e) {
+        try { fs.renameSync(file, file + '.corrupt-' + Date.now()); } catch (_) {}
+        console.error('[newt] corrupt sessions registry moved aside:', e && e.message);
+      }
+    }
+  } catch (e) {
+    console.error('[newt] session registry load failed:', e);
+  }
+}
+
+function saveSessionRegistry() {
+  loadSessionRegistry();
+  const dir = app.getPath('userData');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'sessions.json');
+  const tmp = file + '.tmp-' + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify(sessionRegistry, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function allocatePersistentSessionId(name) {
+  loadSessionRegistry();
+  const existing = sessionRegistry[name];
+  if (Number.isSafeInteger(existing) && existing >= SESSION_ID_BASE) return existing;
+  const used = new Set(Object.values(sessionRegistry).filter(Number.isSafeInteger));
+  let id = SESSION_ID_BASE;
+  while (used.has(id)) id++;
+  sessionRegistry[name] = id;
+  saveSessionRegistry();
+  return id;
+}
+
+const pendingCookieOps = new Map();
+let nextCookieOpId = 1;
+
+function validateCookieDetails(op, details) {
+  const d = details && typeof details === 'object' ? details : {};
+  const bad = (msg) => { throw new TypeError('cookies.' + op + ': ' + msg); };
+  if (d.url !== undefined && d.url !== null && typeof d.url !== 'string') bad('url must be a string');
+  if (d.url) {
+    try {
+      const u = new URL(d.url);
+      if (!['http:', 'https:', 'file:'].includes(u.protocol)) bad('url protocol must be http, https or file');
+    } catch (e) {
+      if (e instanceof TypeError && /cookies\./.test(e.message)) throw e;
+      bad('url is not a valid URL');
+    }
+  }
+  if (d.name !== undefined && (typeof d.name !== 'string' || /[\s;=,\u0000-\u001f\u007f]/.test(d.name))) {
+    bad('name must be a valid cookie name');
+  }
+  if (d.value !== undefined && typeof d.value !== 'string') bad('value must be a string');
+  if (d.domain !== undefined && (typeof d.domain !== 'string' || !d.domain.trim())) bad('domain must be a non-empty string');
+  if (d.path !== undefined && (typeof d.path !== 'string' || !d.path.startsWith('/'))) bad('path must start with /');
+  if (d.expirationDate !== undefined &&
+      (typeof d.expirationDate !== 'number' || !Number.isFinite(d.expirationDate) || d.expirationDate <= 0)) {
+    bad('expirationDate must be a positive number (seconds since epoch)');
+  }
+  if (d.secure !== undefined && typeof d.secure !== 'boolean') bad('secure must be a boolean');
+  if (d.httpOnly !== undefined && typeof d.httpOnly !== 'boolean') bad('httpOnly must be a boolean');
+  if (d.session !== undefined && typeof d.session !== 'boolean') bad('session must be a boolean');
+  if (d.sameSite !== undefined && !['unspecified', 'no_restriction', 'lax', 'strict'].includes(d.sameSite)) {
+    bad('sameSite must be unspecified, no_restriction, lax or strict');
+  }
+  if (op === 'set') {
+    if (!d.url) bad('url is required');
+    if (!d.name) bad('name is required');
+  }
+  if (op === 'remove') {
+    if (!d.url && !d.domain) bad('url or domain is required');
+    if (!d.name) bad('name is required');
+  }
+  return d;
+}
+
+function cookieRequest(sess, op, details) {
+  let d;
+  try { d = validateCookieDetails(op, details); } catch (e) { return Promise.reject(e); }
+  return new Promise((resolve, reject) => {
+    const opId = 'ck' + (nextCookieOpId++) + '-' + process.pid;
+    const timer = setTimeout(() => {
+      if (pendingCookieOps.delete(opId)) reject(new Error('cookies.' + op + ' timed out'));
+    }, 10000);
+    pendingCookieOps.set(opId, {
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); }
+    });
+    mainConnection.request('newt:windowAction', JSON.stringify(Object.assign({
+      action: 'cookies:' + op,
+      cookieOpId: opId,
+      userContextId: sess._userContextId
+    }, {
+      url: d.url || '',
+      domain: d.domain || '',
+      name: d.name || '',
+      value: typeof d.value === 'string' ? d.value : '',
+      path: d.path || '',
+      secure: !!d.secure,
+      httpOnly: !!d.httpOnly,
+      session: typeof d.session === 'boolean' ? d.session : null,
+      expirationDate: typeof d.expirationDate === 'number' ? d.expirationDate : null,
+      sameSite: d.sameSite || ''
+    }))).catch((error) => {
+      const pending = pendingCookieOps.get(opId);
+      if (!pending) return;
+      pendingCookieOps.delete(opId);
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+
+
+
+
+
+
+
+
+
+const PERMISSION_TYPE_KEYS = {
+  'geo': 'geo',
+  'geolocation': 'geo',
+  'desktop-notification': 'desktop-notification',
+  'notifications': 'desktop-notification'
+};
+const PERMISSION_DECISIONS = ['granted', 'denied', 'prompt'];
+const DEFAULT_PERMISSION_TIMEOUT_MS = 30000;
+
+const pendingPermissionOps = new Map();
+let nextPermissionOpId = 1;
+const pendingLivePermissionRequests = new Map();
+let permissionsInitRequested = false;
+
+function permissionDebugLog(...args) {
+  if (process.env.NEWT_DEBUG) console.log('[newt-perm]', ...args);
+}
+
+function normalizePermissionType(op, permission) {
+  const key = typeof permission === 'string' ? PERMISSION_TYPE_KEYS[permission] : undefined;
+  if (!key) {
+    throw new TypeError('permissions.' + op + ': unsupported permission ' +
+      JSON.stringify(permission) +
+      '; supported permissions are "geo" (geolocation) and "desktop-notification" (notifications)');
+  }
+  return key;
+}
+
+function normalizePermissionOrigin(op, origin) {
+  if (typeof origin !== 'string' || !origin.trim()) {
+    throw new TypeError('permissions.' + op + ': origin must be a non-empty string');
+  }
+  let url;
+  try { url = new URL(origin); } catch (e) {
+    throw new TypeError('permissions.' + op + ': origin is not a valid URL or origin');
+  }
+  if (!['http:', 'https:', 'file:'].includes(url.protocol)) {
+    throw new TypeError('permissions.' + op + ': origin protocol must be http, https or file');
+  }
+  if (!url.origin || url.origin === 'null') {
+    throw new TypeError('permissions.' + op + ': origin has no serialized origin');
+  }
+  return url.origin;
+}
+
+function permissionRequest(sess, op, origin, permission, decision) {
+  let cleanOrigin;
+  let key;
+  try {
+    cleanOrigin = normalizePermissionOrigin(op, origin);
+    key = normalizePermissionType(op, permission);
+    if (op === 'set' && !PERMISSION_DECISIONS.includes(decision)) {
+      throw new TypeError('permissions.set: decision must be "granted", "denied" or "prompt"');
+    }
+  } catch (e) { return Promise.reject(e); }
+
+
+
+
+
+  ensurePermissionsInit();
+  return new Promise((resolve, reject) => {
+    const opId = 'pm' + (nextPermissionOpId++) + '-' + process.pid;
+    const timer = setTimeout(() => {
+      if (pendingPermissionOps.delete(opId)) reject(new Error('permissions.' + op + ' timed out'));
+    }, 10000);
+    pendingPermissionOps.set(opId, {
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); }
+    });
+    mainConnection.request('newt:windowAction', JSON.stringify({
+      action: 'permissions:' + op,
+      permissionOpId: opId,
+      userContextId: sess._userContextId,
+      origin: cleanOrigin,
+      permission: key,
+      decision: decision || ''
+    })).catch((error) => {
+      const pending = pendingPermissionOps.get(opId);
+      if (!pending) return;
+      pendingPermissionOps.delete(opId);
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+function ensurePermissionsInit() {
+  if (permissionsInitRequested) return;
+  permissionsInitRequested = true;
+  mainConnection.request('newt:windowAction', JSON.stringify({ action: 'permissions:init' }))
+    .catch((e) => { permissionDebugLog('init request failed', e && e.message); });
+}
+
+function sendPermissionHandlerState(sess) {
+  ensurePermissionsInit();
+  mainConnection.request('newt:windowAction', JSON.stringify({
+    action: 'permissions:setHandler',
+    userContextId: sess._userContextId,
+    hasHandler: typeof sess._permissionRequestHandler === 'function',
+    timeoutMs: sess._permissionRequestTimeoutMs
+  })).catch((e) => { permissionDebugLog('setHandler request failed', e && e.message); });
+}
+
+function respondPermissionRequest(requestId, allowed) {
+  mainConnection.request('newt:windowAction', JSON.stringify({
+    action: 'permissions:respond',
+    requestId: requestId,
+    decision: allowed ? 'granted' : 'denied'
+  })).catch(() => {});
+}
+
+function handlePermissionRequestEvent(ev) {
+  if (!ev || typeof ev !== 'object' || !ev.requestId) return;
+  const requestId = String(ev.requestId);
+  const userContextId = Number(ev.userContextId) || 0;
+  const sess = sessionsByUserContextId.get(userContextId);
+  const handler = sess && sess._permissionRequestHandler;
+  if (typeof handler !== 'function') {
+    respondPermissionRequest(requestId, false);
+    return;
+  }
+  const info = {
+    origin: String(ev.origin || ''),
+    permission: String(ev.permission || ''),
+    type: String(ev.type || ''),
+    userContextId: userContextId,
+    partition: sess.partition || ''
+  };
+  const timeoutMs = sess._permissionRequestTimeoutMs;
+  const timer = setTimeout(() => {
+    if (pendingLivePermissionRequests.delete(requestId)) {
+      permissionDebugLog('handler timeout, denying', requestId, info.permission);
+      respondPermissionRequest(requestId, false);
+    }
+  }, timeoutMs);
+  pendingLivePermissionRequests.set(requestId, { timer });
+  const settle = (allowed) => {
+    const pending = pendingLivePermissionRequests.get(requestId);
+    if (!pending) return;
+    pendingLivePermissionRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    respondPermissionRequest(requestId, allowed);
+  };
+  permissionDebugLog('request', requestId, info.type, info.origin, 'uci=' + userContextId);
+  Promise.resolve()
+    .then(() => handler(info))
+    .then((value) => settle(value === true || value === 'granted' || value === 'allow'),
+          (error) => {
+            permissionDebugLog('handler failed, denying', requestId, error && error.message);
+            settle(false);
+          });
+}
+
+class Session {
+  constructor(partition, userContextId) {
+    this._partition = partition;
+    this._userContextId = userContextId;
+    this._permissionRequestHandler = null;
+    this._permissionRequestTimeoutMs = DEFAULT_PERMISSION_TIMEOUT_MS;
+    this.cookies = {
+      get: (details) => cookieRequest(this, 'get', details || {}),
+      set: (details) => cookieRequest(this, 'set', details || {}),
+      remove: (details) => cookieRequest(this, 'remove', details || {})
+    };
+    this.permissions = {
+      get: (origin, permission) => permissionRequest(this, 'get', origin, permission),
+      set: (origin, permission, decision) => permissionRequest(this, 'set', origin, permission, decision),
+      remove: (origin, permission) => permissionRequest(this, 'remove', origin, permission)
+    };
+  }
+
+  get partition() { return this._partition; }
+  get userContextId() { return this._userContextId; }
+
+  setPermissionRequestHandler(handler, options) {
+    if (handler === undefined || handler === null) handler = null;
+    if (handler !== null && typeof handler !== 'function') {
+      throw new TypeError('setPermissionRequestHandler: handler must be a function or null');
+    }
+    let timeoutMs = DEFAULT_PERMISSION_TIMEOUT_MS;
+    if (options !== undefined && options !== null) {
+      if (typeof options !== 'object') {
+        throw new TypeError('setPermissionRequestHandler: options must be an object');
+      }
+      if (options.timeoutMs !== undefined) {
+        if (!Number.isFinite(options.timeoutMs) || options.timeoutMs < 100 || options.timeoutMs > 120000) {
+          throw new TypeError('setPermissionRequestHandler: timeoutMs must be between 100 and 120000');
+        }
+        timeoutMs = options.timeoutMs;
+      }
+    }
+    this._permissionRequestHandler = handler;
+    this._permissionRequestTimeoutMs = timeoutMs;
+    sendPermissionHandlerState(this);
+  }
+}
+
+const defaultSession = new Session('', 0);
+sessionsByUserContextId.set(0, defaultSession);
+
+function fromPartition(partition) {
+  const match = typeof partition === 'string'
+    ? /^(persist|temp):([A-Za-z0-9._-]{1,64})$/.exec(partition)
+    : null;
+  if (!match) {
+    throw new TypeError('Invalid partition ' + JSON.stringify(partition) +
+      ': expected "persist:<name>" or "temp:<name>"');
+  }
+  const existing = sessionsByPartition.get(partition);
+  if (existing) return existing;
+  const id = match[1] === 'persist'
+    ? allocatePersistentSessionId(match[2])
+    : nextTempUserContextId--;
+  const created = new Session(partition, id);
+  sessionsByPartition.set(partition, created);
+  sessionsByUserContextId.set(id, created);
+  return created;
+}
+
+const session = { defaultSession, fromPartition };
+
+
+
+
+
+function downloadDebugLog(...args) {
+  if (process.env.NEWT_DEBUG) console.log('[newt-download]', ...args);
+}
+
+function mapDownloadState(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (s.includes('succeed') || s.includes('complete')) return 'completed';
+  if (s.includes('cancel')) return 'cancelled';
+  if (s.includes('fail') || s.includes('error')) return 'failed';
+  return 'in_progress';
+}
+
+const pendingDownloadOps = new Map();
+let nextDownloadOpId = 1;
+
+function downloadCancelRequest(downloadId) {
+  return new Promise((resolve, reject) => {
+    const opId = 'dc' + (nextDownloadOpId++) + '-' + process.pid;
+    const timer = setTimeout(() => {
+      if (pendingDownloadOps.delete(opId)) reject(new Error('download cancel timed out'));
+    }, 10000);
+    pendingDownloadOps.set(opId, {
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); }
+    });
+    mainConnection.request('newt:windowAction', JSON.stringify({
+      action: 'download:cancel', downloadOpId: opId, downloadId: downloadId
+    })).catch((error) => {
+      const pending = pendingDownloadOps.get(opId);
+      if (!pending) return;
+      pendingDownloadOps.delete(opId);
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+class DownloadItem extends EventEmitter {
+  constructor(id) {
     super();
+    this._id = id;
+    this.url = '';
+    this.path = '';
+    this.filename = '';
+    this.receivedBytes = 0;
+    this.totalBytes = null;
+    this.percent = null;
+    this.state = 'in_progress';
+    this.error = null;
+  }
+
+  _applySnapshot(s) {
+    const prevState = this.state;
+    const prevBytes = this.receivedBytes;
+    const snap = s && typeof s === 'object' ? s : {};
+    if (typeof snap.url === 'string') this.url = snap.url;
+    if (typeof snap.path === 'string') this.path = snap.path;
+    if (typeof snap.filename === 'string') this.filename = snap.filename;
+    else if (this.path) this.filename = this.path.split('/').pop() || '';
+    if (typeof snap.receivedBytes === 'number' && Number.isFinite(snap.receivedBytes)) {
+      this.receivedBytes = snap.receivedBytes;
+    }
+    if (typeof snap.totalBytes === 'number' && snap.totalBytes > 0) {
+      this.totalBytes = snap.totalBytes;
+    }
+    this.percent = this.totalBytes
+      ? Math.round((this.receivedBytes / this.totalBytes) * 1000) / 10
+      : null;
+    this.state = mapDownloadState(snap.state);
+    this.error = typeof snap.error === 'string' && snap.error ? snap.error : null;
+    return { prevState, prevBytes };
+  }
+
+  cancel() {
+    return downloadCancelRequest(this._id);
+  }
+}
+
+const downloads = new EventEmitter();
+downloads._items = new Map();
+let downloadsInitRequested = false;
+
+function ensureDownloadsInit() {
+  if (downloadsInitRequested) return;
+  downloadsInitRequested = true;
+  mainConnection.request('newt:windowAction', JSON.stringify({ action: 'downloads:init' }))
+    .catch((e) => { downloadDebugLog('init request failed', e && e.message); });
+}
+
+downloads.on('newListener', (eventName) => {
+  if (eventName === 'newListener') return;
+  ensureDownloadsInit();
+});
+
+function handleDownloadEvent(ev) {
+  if (!ev || typeof ev !== 'object' || !ev.id) return;
+  downloadDebugLog('event', ev.kind, ev.id, ev.snapshot && ev.snapshot.state);
+  if (ev.kind === 'removed') {
+    const existing = downloads._items.get(ev.id);
+    if (existing) {
+      downloads._items.delete(ev.id);
+      existing.emit('removed', existing);
+    }
+    return;
+  }
+  let item = downloads._items.get(ev.id);
+  const isNew = !item;
+  if (isNew) {
+    item = new DownloadItem(ev.id);
+    downloads._items.set(ev.id, item);
+  }
+  const { prevState, prevBytes } = item._applySnapshot(ev.snapshot);
+  if (isNew || ev.kind === 'started') {
+    if (!isNew && ev.kind === 'started') return;
+    downloads.emit('started', item);
+    item.emit('started', item);
+    return;
+  }
+  if (item.state !== prevState) {
+    if (item.state === 'completed') {
+      downloads.emit('done', item);
+      item.emit('done', item);
+    } else if (item.state === 'failed') {
+      downloads.emit('failed', item);
+      item.emit('failed', item);
+    } else if (item.state === 'cancelled') {
+      downloads.emit('cancelled', item);
+      item.emit('cancelled', item);
+    } else if (item.receivedBytes !== prevBytes) {
+      downloads.emit('progress', item);
+      item.emit('progress', item);
+    }
+    return;
+  }
+  if (item.state === 'in_progress' && item.receivedBytes !== prevBytes) {
+    downloads.emit('progress', item);
+    item.emit('progress', item);
+  }
+}
+
+class WebContents extends EventEmitter {
+
+
+  constructor(viewId) {
+    super();
+    if (!Number.isSafeInteger(viewId) || viewId <= 0) {
+      throw new Error('WebContents cannot be constructed directly; obtain it from WebContentsView.webContents');
+    }
     this._viewId = viewId;
     this._url = '';
     this._title = '';
@@ -423,19 +1289,45 @@ class WebContents extends EventEmitter {
     this._canGoForward = false;
     this._userAgent = '';
     this._pendingUrl = '';
+    this._zoomFactor = 1;
+    this._navigationEntries = [];
+    this._navigationActiveIndex = -1;
+    this.navigationHistory = {
+      getAllEntries: () => this._getNavigationEntries(),
+      getActiveIndex: () => this._getNavigationActiveIndex()
+    };
   }
 
-  send(channel, ...args) {
-    return mainConnection.request('newt:sendToRenderer',
-                                  encodePayload({ channel, args }));
+  get session() {
+    const view = webContentsViews.get(this._viewId);
+    return (view && view._session) || defaultSession;
+  }
+
+  _getNavigationEntries() {
+    return this._navigationEntries.map((entry) => ({
+      url: entry.url || '',
+      title: entry.title || ''
+    }));
+  }
+
+  _getNavigationActiveIndex() {
+    return this._navigationActiveIndex;
+  }
+
+  _requestNavigationInfo() {
+    const view = webContentsViews.get(this._viewId);
+    if (!view || view._state !== 'created') return Promise.resolve();
+    return view._performAction('view:historyInfo').then((info) => {
+      if (info && typeof info === 'object') {
+        this._navigationEntries = Array.isArray(info.entries) ? info.entries : [];
+        this._navigationActiveIndex = Number.isInteger(info.index) ? info.index : -1;
+      }
+      return info;
+    }).catch(() => {});
   }
 
   loadURL(url) {
     const nextUrl = String(url);
-    if (this._viewId === null) {
-      this._url = nextUrl;
-      return mainConnection.request('newt:window', JSON.stringify({ entry: '', url: nextUrl }));
-    }
 
     const view = webContentsViews.get(this._viewId);
     if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
@@ -451,7 +1343,6 @@ class WebContents extends EventEmitter {
   }
 
   goBack() {
-    if (this._viewId === null) return Promise.resolve(false);
     const view = webContentsViews.get(this._viewId);
     if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
     if (view._state === 'new') return Promise.resolve(false);
@@ -459,27 +1350,159 @@ class WebContents extends EventEmitter {
   }
 
   goForward() {
-    if (this._viewId === null) return Promise.resolve(false);
     const view = webContentsViews.get(this._viewId);
     if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
     if (view._state === 'new') return Promise.resolve(false);
-    return view._performAction('view:goForward');
+    return view._performAction('view:goForward').then((result) => {
+      this._requestNavigationInfo();
+      return result;
+    });
+  }
+
+  goToOffset(offset) {
+    const target = Number(offset);
+    if (!Number.isInteger(target)) return Promise.reject(new TypeError('offset must be an integer'));
+    return this._requestNavigationInfo().then(() => {
+      const active = this._navigationActiveIndex;
+      const entries = this._navigationEntries;
+      const index = active + target;
+      if (active < 0 || index < 0 || index >= entries.length) {
+        return false;
+      }
+      return this.goToIndex(index);
+    });
+  }
+
+  canGoToOffset(offset) {
+    const target = Number(offset);
+    if (!Number.isInteger(target)) return false;
+    const active = this._navigationActiveIndex;
+    const index = active + target;
+    return active >= 0 && index >= 0 && index < this._navigationEntries.length;
+  }
+
+  goToIndex(index) {
+    const target = Number(index);
+    if (!Number.isInteger(target) || target < 0) {
+      return Promise.reject(new TypeError('index must be a non-negative integer'));
+    }
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    if (view._state === 'new') return Promise.resolve(false);
+    return view._performAction('view:goToIndex', { index: target }).then((result) => {
+      this._requestNavigationInfo();
+      return result;
+    });
+  }
+
+  loadFile(filePath) {
+    const target = String(filePath || '').trim();
+    if (!target) return Promise.reject(new TypeError('filePath must be a non-empty string'));
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    if (view._state === 'new') {
+      this._pendingUrl = target;
+      return Promise.resolve();
+    }
+    const resolvedPath = path.isAbsolute(target) ? target : path.resolve(APP_DIR, target);
+    return view._performAction('view:loadFile', { path: resolvedPath }).then((result) => {
+      this._url = target;
+      return result;
+    });
   }
 
   reload() {
-    if (this._viewId === null) return Promise.resolve(false);
     const view = webContentsViews.get(this._viewId);
     if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
     if (view._state === 'new') return Promise.resolve(false);
-    return view._performAction('view:reload');
+    return view._performAction('view:reload').then((result) => {
+      this._requestNavigationInfo();
+      return result;
+    });
+  }
+
+  reloadIgnoringCache() {
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    if (view._state === 'new') return Promise.resolve(false);
+    return view._performAction('view:reloadIgnoringCache').then((result) => {
+      this._requestNavigationInfo();
+      return result;
+    });
   }
 
   stop() {
-    if (this._viewId === null) return Promise.resolve(false);
     const view = webContentsViews.get(this._viewId);
     if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
     if (view._state === 'new') return Promise.resolve(false);
     return view._performAction('view:stop');
+  }
+
+  focus() {
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    return view._performAction('view:focus', {}).then(() => true);
+  }
+
+  executeJavaScript(code) {
+    if (typeof code !== 'string') {
+      return Promise.reject(new TypeError('executeJavaScript code must be a string'));
+    }
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    return view._performAction('view:executeJavaScript', { code: code });
+  }
+
+  insertCSS(css) {
+    if (typeof css !== 'string') {
+      return Promise.reject(new TypeError('insertCSS css must be a string'));
+    }
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    return view._performAction('view:insertCSS', { css: css });
+  }
+
+  removeCSS(key) {
+    if (typeof key !== 'string' || !key) {
+      return Promise.reject(new TypeError('removeCSS key must be a non-empty string'));
+    }
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    return view._performAction('view:removeCSS', { key: key });
+  }
+
+  getZoomFactor() {
+    return this._zoomFactor;
+  }
+
+  setZoomFactor(factor) {
+    if (typeof factor !== 'number' || !Number.isFinite(factor) || factor < 0.1 || factor > 10) {
+      return Promise.reject(new RangeError('Zoom factor must be a finite number between 0.1 and 10'));
+    }
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    this._zoomFactor = factor;
+    return view._performAction('view:setZoom', { factor: factor }).then(() => true);
+  }
+
+  findInPage(text, options = {}) {
+    if (typeof text !== 'string') {
+      return Promise.reject(new TypeError('findInPage text must be a string'));
+    }
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    const opts = options && typeof options === 'object' ? options : {};
+    return view._performAction('view:findInPage', {
+      text: text,
+      caseSensitive: !!opts.caseSensitive,
+      forward: opts.forward !== false
+    });
+  }
+
+  stopFindInPage() {
+    const view = webContentsViews.get(this._viewId);
+    if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
+    return view._performAction('view:stopFindInPage', {});
   }
 
   getURL() { return this._url; }
@@ -489,10 +1512,6 @@ class WebContents extends EventEmitter {
 
   setUserAgent(userAgent) {
     this._userAgent = String(userAgent || '');
-    if (this._viewId === null) {
-      app.userAgentFallback = this._userAgent;
-      return Promise.resolve();
-    }
 
     const view = webContentsViews.get(this._viewId);
     if (!view) return Promise.reject(new Error('WebContentsView does not exist: ' + this._viewId));
@@ -500,12 +1519,6 @@ class WebContents extends EventEmitter {
     return view._performAction('view:setUserAgent', { userAgent: this._userAgent });
   }
 
-  destroy() {
-    if (this._viewId === null) return Promise.resolve(false);
-    const view = webContentsViews.get(this._viewId);
-    if (!view) return Promise.resolve(false);
-    return view._destroy();
-  }
 }
 
 class View extends EventEmitter {
@@ -569,14 +1582,14 @@ class View extends EventEmitter {
           throw new Error('WebContentsView is not available after attach (state: ' + view._state + ')');
         }
 
-        // A reattached child is shown according to its retained visibility.
-        // Initial creation already applies visibility in view:create.
+
+
         if (restoreVisibility) {
           return view._performAction('view:setVisible', { visible: view._visible });
         }
         return true;
       }).catch((error) => {
-        // Roll back only when the view entered a terminal lifecycle state.
+
         if (view._state === 'destroying' || view._state === 'destroyed') {
           const index = this.children.indexOf(view);
           if (index !== -1) this.children.splice(index, 1);
@@ -600,8 +1613,8 @@ class View extends EventEmitter {
     view._parent = null;
     if (view._viewId && view._state !== 'destroyed' &&
         typeof view._performAction === 'function') {
-      // Detaching hides the native browser but does not destroy it. Preserve
-      // _visible so reattaching restores the requested visibility.
+
+
       view._detached = true;
       if (view._state === 'new') return Promise.resolve(true);
       return view._performAction('view:setVisible', { visible: false });
@@ -614,6 +1627,11 @@ class WebContentsView extends View {
   constructor(options = {}) {
     super();
     this._options = options;
+    if (options.session !== undefined && !(options.session instanceof Session)) {
+      throw new TypeError('WebContentsView session option must be session.defaultSession or session.fromPartition()');
+    }
+    this._session = options.session || defaultSession;
+    this._userContextId = this._session._userContextId;
     this._viewId = nextViewId++;
     this._state = 'new';
     this._created = false;
@@ -626,6 +1644,11 @@ class WebContentsView extends View {
     this._operationQueue = Promise.resolve();
     this.webContents = new WebContents(this._viewId);
     webContentsViews.set(this._viewId, this);
+  }
+
+
+  destroy() {
+    return this._destroy();
   }
 
   _ensureCreated() {
@@ -644,7 +1667,8 @@ class WebContentsView extends View {
       id: this._viewId,
       bounds: this._bounds,
       visible: this._visible,
-      userAgent
+      userAgent,
+      userContextId: this._userContextId
     }).then((result) => {
       if (result !== true) {
         throw makeViewActionError(
@@ -667,8 +1691,8 @@ class WebContentsView extends View {
     this._creationPromise = creation;
     this._operationQueue = creation.catch(() => {});
 
-    // Keep initial navigation separate from creation: a rejected URL must not
-    // make an already-created native browser look as though creation failed.
+
+
     const pendingUrl = this.webContents._pendingUrl;
     this.webContents._pendingUrl = '';
     this._initialNavigationPromise = null;
@@ -682,8 +1706,8 @@ class WebContentsView extends View {
       });
 
       this._initialNavigationPromise = pendingNavigation;
-      // addChildView observes the original promise; this handler prevents an
-      // unhandled rejection if creation itself fails before that continuation.
+
+
       pendingNavigation.catch(() => {});
     }
 
@@ -753,11 +1777,24 @@ class WebContentsView extends View {
   }
 }
 
+
+
+
+let activeBrowserWindow = null;
+
 class BrowserWindow extends EventEmitter {
   constructor(options = {}) {
     super();
+    if (activeBrowserWindow) {
+      throw new Error('Only one BrowserWindow is supported per process in Newt 1.0.0');
+    }
+    activeBrowserWindow = this;
     this.options = options;
-    this.webContents = new WebContents();
+    this._size = {
+      width: Math.round(Number(options.width) || 1024),
+      height: Math.round(Number(options.height) || 768)
+    };
+    this._closedEmitted = false;
     this.contentView = new View();
     if (options.preload) {
       loadPreload(path.resolve(APP_DIR, options.preload)).catch((error) => {
@@ -788,6 +1825,40 @@ class BrowserWindow extends EventEmitter {
     return this._windowRequest({ entry: '', url });
   }
 
+  getSize() {
+    return { width: this._size.width, height: this._size.height };
+  }
+
+  _emitClosedOnce() {
+    if (this._closedEmitted) return;
+    this._closedEmitted = true;
+    this.emit('closed');
+  }
+
+  _receiveWindowEvent(ev) {
+    if (!ev || typeof ev !== 'object') return;
+    if (ev.event === 'resize') {
+      const width = Number(ev.width);
+      const height = Number(ev.height);
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+      const size = { width: Math.round(width), height: Math.round(height) };
+      if (size.width === this._size.width && size.height === this._size.height) return;
+      this._size = size;
+      this.emit('resize', { width: size.width, height: size.height });
+    } else if (ev.event === 'focus') {
+      this.emit('focus');
+    } else if (ev.event === 'closed') {
+      this._emitClosedOnce();
+    }
+  }
+
+
+
+  sendToRenderer(channel, ...args) {
+    return mainConnection.request('newt:sendToRenderer',
+                                  encodePayload({ channel, args }));
+  }
+
   setTitle(title) {
     return this._windowAction('setTitle', String(title));
   }
@@ -808,13 +1879,16 @@ const ipcHandlers = new Map();
 
 const ipcMain = {
   handle(channel, handler) {
+    if (typeof channel !== 'string' || !channel) {
+      throw new TypeError('ipcMain.handle channel must be a non-empty string');
+    }
+    if (typeof handler !== 'function') {
+      throw new TypeError('ipcMain.handle handler must be a function');
+    }
     ipcHandlers.set(channel, handler);
   },
   removeHandler(channel) {
     ipcHandlers.delete(channel);
-  },
-  on(channel, handler) {
-    ipcHandlers.set(channel, handler);
   }
 };
 
@@ -891,26 +1965,63 @@ const contextBridge = {
   }
 };
 
+
+
+
+
+const rendererListeners = new Map();
+
+function createIpcRendererEvent(channel) {
+  return { sender: 'main', channel: String(channel) };
+}
+
+function addRendererListener(channel, listener, onceOnly) {
+  if (typeof listener !== 'function') {
+    throw new TypeError('ipcRenderer listener must be a function');
+  }
+  const record = { listener: listener, wrapped: null, once: !!onceOnly };
+  const wrapped = (data) => {
+    if (record.once) removeRendererListener(channel, listener, wrapped);
+    const decoded = decodePayload(data);
+    const args = Array.isArray(decoded) ? decoded : [decoded];
+    listener(createIpcRendererEvent(channel), ...args);
+  };
+  record.wrapped = wrapped;
+  if (!rendererListeners.has(channel)) rendererListeners.set(channel, []);
+  rendererListeners.get(channel).push(record);
+  mainConnection.on(channel, wrapped);
+}
+
+function removeRendererListener(channel, listener, wrappedToRemove) {
+  const records = rendererListeners.get(channel);
+  if (!records) return false;
+  const index = records.findIndex((item) =>
+    item.listener === listener &&
+    (!wrappedToRemove || item.wrapped === wrappedToRemove));
+  if (index === -1) return false;
+  const [removed] = records.splice(index, 1);
+  mainConnection.off(channel, removed.wrapped);
+  if (records.length === 0) rendererListeners.delete(channel);
+  return true;
+}
+
 const ipcRenderer = {
   invoke(channel, ...args) {
-    const data = args.length === 1 && typeof args[0] === 'string'
-      ? args[0]
-      : encodePayload(args.length === 1 ? args[0] : args);
-    return mainConnection.request(channel, data).then(decodePayload);
+
+
+    return mainConnection.request(channel, encodePayload(args)).then(decodePayload);
   },
   on(channel, listener) {
-    mainConnection.on(channel, (data) => {
-      const decoded = decodePayload(data);
-      if (Array.isArray(decoded)) listener(...decoded);
-      else listener(decoded);
-    });
+    addRendererListener(channel, listener, false);
   },
   once(channel, listener) {
-    mainConnection.once(channel, (data) => {
-      const decoded = decodePayload(data);
-      if (Array.isArray(decoded)) listener(...decoded);
-      else listener(decoded);
-    });
+    addRendererListener(channel, listener, true);
+  },
+  removeListener(channel, listener) {
+    removeRendererListener(channel, listener, null);
+  },
+  off(channel, listener) {
+    removeRendererListener(channel, listener, null);
   }
 };
 
@@ -982,21 +2093,133 @@ workerConnection.onRequest = async function (message) {
       return { ok: true, result: 'ok' };
     }
 
+    if (channel === 'newt:menuEvent') {
+      let ev;
+      try { ev = JSON.parse(data || '{}'); } catch (e) { ev = {}; }
+      handleMenuEvent(ev);
+      return { ok: true, result: 'ok' };
+    }
+
     if (channel === 'newt:viewEvent') {
       let ev;
       try { ev = JSON.parse(data || '{}'); } catch (e) { ev = {}; }
       const view = webContentsViews.get(Number(ev.id));
       if (view && view.webContents) {
         const wc = view.webContents;
-        if (typeof ev.url === 'string') wc._url = ev.url;
-        if (typeof ev.title === 'string') wc._title = ev.title;
+        const previousTitle = wc._title;
+
+
+
+        if (typeof ev.url === 'string' && ev.url && ev.url !== 'about:blank') wc._url = ev.url;
+        if (typeof ev.title === 'string' && ev.title) wc._title = ev.title;
         if (typeof ev.canGoBack === 'boolean') wc._canGoBack = ev.canGoBack;
         if (typeof ev.canGoForward === 'boolean') wc._canGoForward = ev.canGoForward;
         if (ev.event === 'did-start-loading') wc.emit('did-start-loading');
-        else if (ev.event === 'did-finish-load') wc.emit('did-finish-load');
-        else if (ev.event === 'did-navigate') wc.emit('did-navigate', {}, wc._url);
-        else if (ev.event === 'page-title-updated') wc.emit('page-title-updated', {}, wc._title);
+        else if (ev.event === 'did-finish-load') {
+          wc._requestNavigationInfo();
+          wc.emit('did-finish-load');
+        }
+        else if (ev.event === 'did-navigate') {
+          wc._requestNavigationInfo();
+          wc.emit('did-navigate', {}, wc._url);
+        }
+        else if (ev.event === 'did-fail-load') {
+          const errorCode = typeof ev.errorCode === 'number' && Number.isFinite(ev.errorCode)
+            ? ev.errorCode : null;
+          const errorDescription = typeof ev.errorDescription === 'string' && ev.errorDescription
+            ? ev.errorDescription.slice(0, 256) : null;
+          const validatedURL = typeof ev.validatedURL === 'string' && ev.validatedURL &&
+              ev.validatedURL !== 'about:blank'
+            ? ev.validatedURL.slice(0, 4096) : (wc._url || null);
+          wc.emit('did-fail-load', {}, {
+            errorCode: errorCode,
+            errorDescription: errorDescription,
+            validatedURL: validatedURL,
+            isMainFrame: true
+          });
+        }
+        else if (ev.event === 'did-stop-loading') {
+          wc.emit('did-stop-loading');
+        }
+        else if (ev.event === 'did-navigate-in-page') {
+          wc.emit('did-navigate-in-page', {}, wc._url, true);
+        }
+        else if (ev.event === 'page-favicon-updated') {
+          const favicons = Array.isArray(ev.favicons)
+            ? ev.favicons.filter((x) => typeof x === 'string' && x).slice(0, 8)
+            : [];
+          if (favicons.length) wc.emit('page-favicon-updated', {}, favicons);
+        }
+        else if (ev.event === 'context-menu') {
+          wc.emit('context-menu', {
+            sender: wc,
+
+
+            preventDefault() {}
+          }, sanitizeContextParams(ev.params));
+        }
+
+
+        if (wc._title && wc._title !== previousTitle) wc.emit('page-title-updated', {}, wc._title);
       }
+      return { ok: true, result: 'ok' };
+    }
+
+    if (channel === 'newt:downloadEvent') {
+      downloadDebugLog('raw downloadEvent len=' + String(data || '').length);
+      let ev;
+      try { ev = JSON.parse(data || '{}'); } catch (e) { downloadDebugLog('downloadEvent parse failed', e && e.message); ev = {}; }
+      handleDownloadEvent(ev);
+      return { ok: true, result: 'ok' };
+    }
+
+    if (channel === 'newt:downloadResult') {
+      let res;
+      try { res = JSON.parse(data || '{}'); } catch (e) { res = {}; }
+      const pending = pendingDownloadOps.get(String(res.downloadOpId || ''));
+      if (pending) {
+        pendingDownloadOps.delete(String(res.downloadOpId));
+        if (res.ok) pending.resolve(res.result === undefined ? true : res.result);
+        else pending.reject(new Error(String(res.error || 'Download operation failed')));
+      }
+      return { ok: true, result: 'ok' };
+    }
+
+    if (channel === 'newt:cookiesResult') {
+      let res;
+      try { res = JSON.parse(data || '{}'); } catch (e) { res = {}; }
+      const pending = pendingCookieOps.get(String(res.cookieOpId || ''));
+      if (pending) {
+        pendingCookieOps.delete(String(res.cookieOpId));
+        if (res.ok) pending.resolve(res.result === undefined ? true : res.result);
+        else pending.reject(new Error(String(res.error || 'Cookie operation failed')));
+      }
+      return { ok: true, result: 'ok' };
+    }
+
+    if (channel === 'newt:permissionRequest') {
+      let ev;
+      try { ev = JSON.parse(data || '{}'); } catch (e) { ev = {}; }
+      handlePermissionRequestEvent(ev);
+      return { ok: true, result: 'ok' };
+    }
+
+    if (channel === 'newt:permissionsResult') {
+      let res;
+      try { res = JSON.parse(data || '{}'); } catch (e) { res = {}; }
+      const pending = pendingPermissionOps.get(String(res.permissionOpId || ''));
+      if (pending) {
+        pendingPermissionOps.delete(String(res.permissionOpId));
+        if (res.ok) pending.resolve(res.result === undefined ? true : res.result);
+        else pending.reject(new Error(String(res.error || 'Permission operation failed')));
+      }
+      return { ok: true, result: 'ok' };
+    }
+
+    if (channel === 'newt:browserWindowEvent') {
+      let ev;
+      try { ev = JSON.parse(data || '{}'); } catch (e) { ev = {}; }
+      if (activeBrowserWindow) activeBrowserWindow._receiveWindowEvent(ev);
       return { ok: true, result: 'ok' };
     }
 
@@ -1012,9 +2235,7 @@ workerConnection.onRequest = async function (message) {
 
     const handler = ipcHandlers.get(channel);
     if (!handler) throw new Error(`No ipcMain handler for "${channel}"`);
-    const event = { sender: null, reply: (channelName, value) => {
-      mainConnection.request(channelName, encodePayload(value)).catch(() => {});
-    } };
+    const event = { sender: activeBrowserWindow, channel: channel };
     const result = await handler(event, ...decodeArgs(data));
     return { ok: true, result: encodePayload(result) };
   } catch (error) {
@@ -1034,17 +2255,42 @@ const shell = {
   }
 };
 
+function encodeDialogOptions(options, save) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const clean = (value) => String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  const patterns = [];
+  if (Array.isArray(opts.filters)) {
+    for (const filter of opts.filters) {
+      if (!filter || typeof filter !== 'object') continue;
+      const name = clean(filter.name).replace(/\|/g, '-');
+      const exts = Array.isArray(filter.extensions)
+        ? filter.extensions.map((e) => clean(e).replace(/^\.+/, '')).filter(Boolean)
+        : [];
+      const globs = exts.map((e) => '*.' + e.replace(/[^A-Za-z0-9*_-]/g, ''));
+      if (globs.length) patterns.push((name || 'Files') + ' | ' + globs.join(' '));
+    }
+  }
+  const multiple = Array.isArray(opts.properties) && opts.properties.includes('multiSelections');
+  return JSON.stringify({
+    title: clean(opts.title),
+    defaultPath: clean(opts.defaultPath),
+    filters: patterns.join('\n'),
+    multiple: multiple ? 'true' : 'false',
+    save: save ? 'true' : 'false'
+  });
+}
+
 const dialog = {
   async showOpenDialog(options = {}) {
-    const result = await mainConnection.request('dialog:openFile', '');
-    void options;
+    const result = await mainConnection.request('dialog:openFile', encodeDialogOptions(options, false));
     if (!result) return { canceled: true, filePaths: [] };
-    return { canceled: false, filePaths: [result], filePath: result };
+    const multiple = Array.isArray(options.properties) && options.properties.includes('multiSelections');
+    const filePaths = multiple ? String(result).split(':').filter(Boolean) : [result];
+    return { canceled: false, filePaths: filePaths, filePath: filePaths[0] };
   },
 
   async showSaveDialog(options = {}) {
-    const result = await mainConnection.request('dialog:saveFile', '');
-    void options;
+    const result = await mainConnection.request('dialog:saveFile', encodeDialogOptions(options, true));
     if (!result) return { canceled: true, filePath: '' };
     return { canceled: false, filePath: result, filePaths: [result] };
   }
@@ -1074,15 +2320,21 @@ const clipboard = {
 
   writeText(text) {
     const value = String(text);
-    if (process.env.WAYLAND_DISPLAY) {
-      return runClipboard('wl-copy', [], value) !== null;
-    }
-    return runClipboard('xclip', ['-selection', 'clipboard'], value) !== null;
+    const onWayland = !!process.env.WAYLAND_DISPLAY;
+    const result = spawnSync(onWayland ? 'wl-copy' : 'xclip',
+                             onWayland ? [] : ['-selection', 'clipboard'],
+                             { input: value, encoding: 'utf8', stdio: ['pipe', 'ignore', 'ignore'] });
+    return !result.error && result.status === 0;
   }
 };
 
 module.exports = {
   app,
+  session,
+  downloads,
+  DownloadItem,
+  Menu,
+  MenuItem,
   BrowserWindow,
   View,
   WebContentsView,

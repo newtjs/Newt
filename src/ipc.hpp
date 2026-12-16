@@ -160,23 +160,117 @@ public:
     static std::string escape(const std::string& value) {
         std::string out;
         out.reserve(value.size() + 8);
-        for (unsigned char c : value) {
+        static const char* hex = "0123456789abcdef";
+        size_t i = 0;
+        while (i < value.size()) {
+            unsigned char c = static_cast<unsigned char>(value[i]);
             switch (c) {
-                case '"': out += "\\\""; break;
-                case '\\': out += "\\\\"; break;
-                case '\n': out += "\\n"; break;
-                case '\r': out += "\\r"; break;
-                case '\t': out += "\\t"; break;
-                case '\b': out += "\\b"; break;
-                case '\f': out += "\\f"; break;
+                case '"': out += "\\\""; ++i; break;
+                case '\\': out += "\\\\"; ++i; break;
+                case '\n': out += "\\n"; ++i; break;
+                case '\r': out += "\\r"; ++i; break;
+                case '\t': out += "\\t"; ++i; break;
+                case '\b': out += "\\b"; ++i; break;
+                case '\f': out += "\\f"; ++i; break;
                 default:
                     if (c < 0x20) {
-                        static const char* hex = "0123456789abcdef";
                         out += "\\u00";
                         out += hex[(c >> 4) & 0xF];
                         out += hex[c & 0xF];
-                    } else {
+                        ++i;
+                    } else if (c < 0x80) {
                         out += static_cast<char>(c);
+                        ++i;
+                    } else {
+                        unsigned int codepoint = 0;
+                        int seq_len = 0;
+                        bool invalid = false;
+
+                        if ((c & 0xE0) == 0xC0) {
+                            if (i + 1 >= value.size()) {
+                                invalid = true;
+                            } else {
+                                unsigned char c2 = static_cast<unsigned char>(value[i + 1]);
+                                if ((c2 & 0xC0) != 0x80) {
+                                    invalid = true;
+                                } else if (c < 0xC2) {
+                                    invalid = true;
+                                } else {
+                                    codepoint = (static_cast<unsigned int>(c & 0x1F) << 6) | (c2 & 0x3F);
+                                    seq_len = 2;
+                                }
+                            }
+                        } else if ((c & 0xF0) == 0xE0) {
+                            if (i + 2 >= value.size()) {
+                                invalid = true;
+                            } else {
+                                unsigned char c2 = static_cast<unsigned char>(value[i + 1]);
+                                unsigned char c3 = static_cast<unsigned char>(value[i + 2]);
+                                if ((c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) {
+                                    invalid = true;
+                                } else if (c == 0xE0 && (c2 & 0xE0) == 0x80) {
+                                    invalid = true;
+                                } else if (c == 0xED && (c2 & 0xE0) == 0xA0) {
+                                    invalid = true;
+                                } else {
+                                    codepoint = (static_cast<unsigned int>(c & 0x0F) << 12) |
+                                               (static_cast<unsigned int>(c2 & 0x3F) << 6) |
+                                               (c3 & 0x3F);
+                                    seq_len = 3;
+                                }
+                            }
+                        } else if ((c & 0xF8) == 0xF0) {
+                            if (i + 3 >= value.size()) {
+                                invalid = true;
+                            } else {
+                                unsigned char c2 = static_cast<unsigned char>(value[i + 1]);
+                                unsigned char c3 = static_cast<unsigned char>(value[i + 2]);
+                                unsigned char c4 = static_cast<unsigned char>(value[i + 3]);
+                                if ((c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80 || (c4 & 0xC0) != 0x80) {
+                                    invalid = true;
+                                } else if (c > 0xF4) {
+                                    invalid = true;
+                                } else if (c == 0xF0 && (c2 & 0xF0) == 0x80) {
+                                    invalid = true;
+                                } else {
+                                    codepoint = (static_cast<unsigned int>(c & 0x07) << 18) |
+                                               (static_cast<unsigned int>(c2 & 0x3F) << 12) |
+                                               (static_cast<unsigned int>(c3 & 0x3F) << 6) |
+                                               (c4 & 0x3F);
+                                    seq_len = 4;
+                                }
+                            }
+                        } else {
+                            invalid = true;
+                        }
+
+                        if (invalid) {
+                            out += "\\ufffd";
+                            ++i;
+                        } else {
+                            i += static_cast<size_t>(seq_len);
+                            if (codepoint > 0xFFFF) {
+                                unsigned int cp = codepoint - 0x10000;
+                                unsigned short high = 0xD800 + (cp >> 10);
+                                unsigned short low = 0xDC00 + (cp & 0x3FF);
+                                out += "\\u";
+                                out += hex[(high >> 12) & 0xF];
+                                out += hex[(high >> 8) & 0xF];
+                                out += hex[(high >> 4) & 0xF];
+                                out += hex[high & 0xF];
+                                out += "\\u";
+                                out += hex[(low >> 12) & 0xF];
+                                out += hex[(low >> 8) & 0xF];
+                                out += hex[(low >> 4) & 0xF];
+                                out += hex[low & 0xF];
+                            } else {
+                                out += "\\u";
+                                out += hex[(codepoint >> 12) & 0xF];
+                                out += hex[(codepoint >> 8) & 0xF];
+                                out += hex[(codepoint >> 4) & 0xF];
+                                out += hex[codepoint & 0xF];
+                            }
+                        }
                     }
             }
         }
@@ -379,7 +473,9 @@ private:
                         continue;
                     }
                     const std::string response = process(fd, line);
-                    if (!response.empty()) sendAll(fd, response);
+                    if (!response.empty()) {
+                        sendAll(fd, response);
+                    }
                 }
             }
         }
@@ -486,7 +582,7 @@ private:
                 pendingWorker_[token] = { clientFd, id };
             }
             sendAll(worker, withId(line, token) + "\n");
-            return "";  
+            return "";
 
         }
 
@@ -516,7 +612,8 @@ private:
         out += ",\"";
         out += ok ? "result" : "error";
         out += "\":\"";
-        out += escape(value);
+        const std::string escaped = escape(value);
+        out += escaped;
         out += "\"}\n";
         return out;
     }

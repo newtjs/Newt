@@ -43,9 +43,11 @@ DISPLAY must be set for integration (e.g. Xvfb via `xvfb-run`).
     signal to the launcher; the runner checks no orphan processes remain.
   - `clipboard-dialog` — clipboard and dialog options against fake binaries
     (`tests/fixtures/fakebin/`) that record argv/input.
+- `tests/run-all.sh` seeds the `permissions` probe profile with a deterministic
+  geolocation provider (`POST /geo` on the fixture server).
 - `tests/fixtures/server.py` — local HTTP server (no Internet) with
   controlled routes: normal, redirect, slow, 404, broken subresource,
-  iframe and SPA.
+  iframe, SPA and test geolocation.
 - `tests/helpers/xtest-click.c` — synthetic click helper (XTest).
 
 Each integration probe runs with a timeout, an isolated profile (temporary

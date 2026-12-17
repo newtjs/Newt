@@ -25,6 +25,20 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+    def do_POST(self):
+        p = self.path.split("?")[0]
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        if p == "/geo":
+            data = b'{"location":{"lat":51.5074,"lng":-0.1278},"accuracy":40}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_body(404, "not found", "text/plain")
     def do_GET(self):
         p = self.path.split("?")[0]
         if p == "/redirect.html":

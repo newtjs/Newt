@@ -87,6 +87,14 @@ check('packaged app shell matches app/ (no drift)', () => {
 });
 
 
+check('app and packaged app enable the default download directory', () => {
+  for (const base of [path.join(ROOT, 'app'), path.join(PKG, 'app')]) {
+    const prefs = fs.readFileSync(path.join(base, 'defaults', 'preferences', 'prefs.js'), 'utf8');
+    assert.match(prefs, /pref\("browser\.download\.useDownloadDir",\s*true\);/);
+    assert.match(prefs, /pref\("browser\.download\.folderList",\s*1\);/);
+  }
+});
+
 let packed;
 check('npm pack --dry-run manifest', () => {
   const result = must('npm', ['pack', '--dry-run', '--json'], { cwd: PKG }, 'npm pack --dry-run');
@@ -117,8 +125,13 @@ check('npm pack real tarball contents', () => {
   const list = must('tar', ['-tzf', tarball], {}, 'tar -tzf').stdout;
   assert.ok(list.includes('package/bin/newt-linux-x64'));
   assert.ok(list.includes('package/app/application.ini'));
+  assert.ok(list.includes('package/app/defaults/preferences/prefs.js'));
   assert.ok(!list.includes('.bak'));
   assert.ok(!list.includes('firefox'));
+  const packedPrefs = must('tar', ['-xOzf', tarball, 'package/app/defaults/preferences/prefs.js'],
+                          {}, 'tar prefs').stdout;
+  assert.match(packedPrefs, /pref\("browser\.download\.useDownloadDir",\s*true\);/);
+  assert.match(packedPrefs, /pref\("browser\.download\.folderList",\s*1\);/);
 });
 
 

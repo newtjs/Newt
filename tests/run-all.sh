@@ -110,7 +110,7 @@ run_packaging() {
   echo "[run-all] RUN packaging"
   timeout 600 node "$ROOT/tests/packaging/run.js" >"$log" 2>&1
   local ec=$?
-  if [ $ec -eq 0 ] && grep -q '\[PKG\] SUMMARY 14/14 PASS' "$log"; then
+  if [ $ec -eq 0 ] && grep -q '\[PKG\] SUMMARY 15/15 PASS' "$log"; then
     pass "packaging"
   else
     fail "packaging" "exit=$ec tail: $(tail -4 "$log" | tr '\n' ' ')"
@@ -201,7 +201,15 @@ run_sessions() {
 
 run_permissions() {
   local dir="$ROOT/tests/integration/permissions"
-  local log ec
+  local log ec profile_dir
+  profile_dir="$HOME/.config/newt/profiles/newt-test-permissions"
+  mkdir -p "$profile_dir"
+  cat > "$profile_dir/prefs.js" <<EOF
+user_pref("geo.provider.use_geoclue", false);
+user_pref("geo.provider.network.url", "http://127.0.0.1:$NAV_PORT/geo");
+user_pref("geo.provider.network.timeToWaitBeforeSending", 100);
+user_pref("geo.provider.network.timeout", 5000);
+EOF
   log="$TEST_HOME/permissions-write.log"
   ( cd "$dir" && timeout 180 env PERM_MODE=write "$ROOT/build/newt" . ) >"$log" 2>&1
   ec=$?

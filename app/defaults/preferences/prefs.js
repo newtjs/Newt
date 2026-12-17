@@ -32,3 +32,5 @@ pref("privacy.trackingprotection.socialtracking.enabled", false);
 pref("devtools.console.stdout.chrome", true);
 pref("browser.dom.window.dump.enabled", true);
 pref("general.useragent.override", "Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0");
+pref("browser.download.useDownloadDir", true);
+pref("browser.download.folderList", 1);

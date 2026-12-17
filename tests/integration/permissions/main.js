@@ -70,7 +70,13 @@ async function geoStart(wc) {
     localStorage.setItem('__geoIdx', String(i + 1));
     localStorage.setItem('__geoRes' + i, 'pending');
     navigator.geolocation.getCurrentPosition(
-      function () { localStorage.setItem('__geoRes' + i, JSON.stringify({ ok: true, code: 0 })); },
+      function (pos) {
+        localStorage.setItem('__geoRes' + i, JSON.stringify({
+          ok: true, code: 0,
+          lat: pos.coords.latitude, lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy
+        }));
+      },
       function (e) { localStorage.setItem('__geoRes' + i, JSON.stringify({ ok: false, code: e.code, message: String(e.message || '') })); },
       { timeout: 15000 });
     return i; })()`);
@@ -86,6 +92,12 @@ async function geoResult(wc, idx, ms) {
 async function geoOnce(wc, ms) {
   const idx = await geoStart(wc);
   return geoResult(wc, idx, ms);
+}
+function validPosition(r) {
+  return !!r && r.ok === true &&
+    typeof r.lat === 'number' && Number.isFinite(r.lat) && r.lat >= -90 && r.lat <= 90 &&
+    typeof r.lng === 'number' && Number.isFinite(r.lng) && r.lng >= -180 && r.lng <= 180 &&
+    typeof r.accuracy === 'number' && Number.isFinite(r.accuracy) && r.accuracy >= 0;
 }
 async function notifyOnce(wc, ms) {
   await execRetry(wc, `(function () {
@@ -196,7 +208,7 @@ app.whenReady().then(async () => {
     const geoA = await geoOnce(vA.webContents, 25000);
     const geoD = await geoOnce(vD.webContents, 15000);
     check('persisted grant applies to real geo request after restart (A)',
-      geoA && geoA.ok === true, JSON.stringify(geoA));
+      validPosition(geoA), JSON.stringify(geoA));
     check('persisted deny applies to real geo request after restart (default)',
       geoD && geoD.ok === false && geoD.code === 1, JSON.stringify(geoD));
   } else if (MODE === 'live') {
@@ -363,12 +375,45 @@ app.whenReady().then(async () => {
 
     const sMedia = session.fromPartition('temp:perm-live-media');
     const v10 = await makeView(sMedia);
+    const mediaDevices = await execRetry(v10.webContents, `(function () {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+        return Promise.resolve({ audio: -1, video: -1, enumerated: false });
+      }
+      return navigator.mediaDevices.enumerateDevices().then(function (list) {
+        return {
+          audio: list.filter(function (d) { return d.kind === 'audioinput'; }).length,
+          video: list.filter(function (d) { return d.kind === 'videoinput'; }).length,
+          enumerated: true
+        };
+      }, function (e) {
+        return { audio: -1, video: -1, enumerated: false, error: String((e && e.message) || e) };
+      });
+    })()`);
+    const mediaInfo = mediaDevices || { audio: -1, video: -1, enumerated: false };
+    check('media device inventory readable',
+      mediaInfo.enumerated === true && mediaInfo.audio >= 0 && mediaInfo.video >= 0,
+      JSON.stringify(mediaInfo));
+    console.log('[PERM] INFO media devices audio=' + mediaInfo.audio + ' video=' + mediaInfo.video +
+      ' cameraBranch=' + (mediaInfo.video > 0 ? 'device-present' : 'no-device') +
+      ' microphoneBranch=' + (mediaInfo.audio > 0 ? 'device-present' : 'no-device'));
+    const camPresent = mediaInfo.video > 0;
     const cam = await mediaOnce(v10.webContents, 'cam', 15000);
-    check('camera denied promptly (NotAllowedError, nothing pending)',
-      cam && cam.ok === false && cam.name === 'NotAllowedError', JSON.stringify(cam));
+    const camExpected = camPresent ? 'NotAllowedError' : 'NotFoundError';
+    check('camera ' + (camPresent
+        ? 'denied promptly (NotAllowedError, device present)'
+        : 'rejected before permission (NotFoundError, no device, deny observer not invoked)'),
+      cam && cam.ok === false && cam.name === camExpected,
+      JSON.stringify(cam) + ' branch=' + (camPresent ? 'device-present' : 'no-device') +
+      ' devices=' + mediaInfo.video);
+    const micPresent = mediaInfo.audio > 0;
     const mic = await mediaOnce(v10.webContents, 'mic', 15000);
-    check('microphone denied promptly (NotAllowedError, nothing pending)',
-      mic && mic.ok === false && mic.name === 'NotAllowedError', JSON.stringify(mic));
+    const micExpected = micPresent ? 'NotAllowedError' : 'NotFoundError';
+    check('microphone ' + (micPresent
+        ? 'denied promptly (NotAllowedError, device present)'
+        : 'rejected before permission (NotFoundError, no device, deny observer not invoked)'),
+      mic && mic.ok === false && mic.name === micExpected,
+      JSON.stringify(mic) + ' branch=' + (micPresent ? 'device-present' : 'no-device') +
+      ' devices=' + mediaInfo.audio);
   }
 
   const passed = results.filter(Boolean).length;

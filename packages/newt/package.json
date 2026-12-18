@@ -2,6 +2,14 @@
   "name": "@newtjs/newt",
   "version": "1.0.0",
   "description": "Node.js runtime API for Newt.js",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/newtjs/Newt.git",
+    "directory": "packages/newt"
+  },
   "main": "index.js",
   "types": "index.d.ts",
   "bin": {
@@ -19,6 +27,7 @@
     "index.js",
     "index.d.ts",
     "GUIDE.md",
+    "README.md",
     "runtime.json",
     "LICENSE",
     "NOTICE"

@@ -97,6 +97,13 @@ check('app and packaged app enable the default download directory', () => {
 
 let packed;
 check('npm pack --dry-run manifest', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
+  assert.equal(manifest.version, '1.0.0');
+  assert.equal(manifest.publishConfig && manifest.publishConfig.access, 'public');
+  assert.equal(manifest.repository && manifest.repository.type, 'git');
+  assert.equal(manifest.repository && manifest.repository.url,
+               'git+https://github.com/newtjs/Newt.git');
+  assert.equal(manifest.repository && manifest.repository.directory, 'packages/newt');
   const result = must('npm', ['pack', '--dry-run', '--json'], { cwd: PKG }, 'npm pack --dry-run');
   packed = JSON.parse(result.stdout)[0];
   assert.equal(packed.name, '@newtjs/newt');
@@ -104,8 +111,8 @@ check('npm pack --dry-run manifest', () => {
   const files = packed.files.map((f) => f.path);
   for (const required of [
     'bin/cli.js', 'bin/newt-linux-x64', 'scripts/postinstall.js',
-    'app/application.ini', 'index.js', 'index.d.ts', 'GUIDE.md',
-    'runtime.json', 'LICENSE', 'NOTICE'
+    'scripts/sync-app.js', 'app/application.ini', 'index.js', 'index.d.ts',
+    'GUIDE.md', 'README.md', 'runtime.json', 'LICENSE', 'NOTICE'
   ]) {
     assert.ok(files.includes(required), 'missing ' + required);
   }
@@ -123,15 +130,26 @@ check('npm pack real tarball contents', () => {
   tarball = path.join(dest, info.filename);
   assert.ok(fs.existsSync(tarball));
   const list = must('tar', ['-tzf', tarball], {}, 'tar -tzf').stdout;
-  assert.ok(list.includes('package/bin/newt-linux-x64'));
-  assert.ok(list.includes('package/app/application.ini'));
-  assert.ok(list.includes('package/app/defaults/preferences/prefs.js'));
-  assert.ok(!list.includes('.bak'));
-  assert.ok(!list.includes('firefox'));
+  const entries = list.split(/\r?\n/).filter(Boolean);
+  assert.ok(entries.includes('package/bin/newt-linux-x64'));
+  assert.ok(entries.includes('package/app/application.ini'));
+  assert.ok(entries.includes('package/app/defaults/preferences/prefs.js'));
+  for (const required of [
+    'README.md', 'LICENSE', 'NOTICE', 'GUIDE.md',
+    'scripts/sync-app.js', 'scripts/postinstall.js'
+  ]) {
+    assert.ok(entries.includes('package/' + required), 'tarball missing ' + required);
+  }
+  assert.ok(!entries.some((entry) => entry.endsWith('.bak')), 'contains .bak file');
+  assert.ok(!entries.some((entry) => /(^|\/)firefox($|\/)/.test(entry)),
+            'contains Gecko binary');
   const packedPrefs = must('tar', ['-xOzf', tarball, 'package/app/defaults/preferences/prefs.js'],
                           {}, 'tar prefs').stdout;
   assert.match(packedPrefs, /pref\("browser\.download\.useDownloadDir",\s*true\);/);
   assert.match(packedPrefs, /pref\("browser\.download\.folderList",\s*1\);/);
+  const packedReadme = must('tar', ['-xOzf', tarball, 'package/README.md'],
+                            {}, 'tar README').stdout;
+  assert.match(packedReadme, /\[GUIDE\.md\]\(GUIDE\.md\)/);
 });
 
 

@@ -25,7 +25,9 @@ npx newt build .    # dist/<app>/
 
 `require('newt')` and `require('@newtjs/newt')` both resolve in generated
 apps: the first through the runtime alias directory, the second through an
-explicit scoped alias.
+explicit scoped alias. They are separate module instances, so choose one
+import style per application and use it consistently if you rely on shared
+module state or singletons.
 
 ### Required system libraries
 

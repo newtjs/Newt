@@ -1,6 +1,6 @@
  <div align="center">
 
-<img width="1500" height="500" alt="newtbanner" src="https://github.com/user-attachments/assets/f53caa4f-00fc-485b-a8ea-9e6855d345c8" />
+<img width="1500" height="500" alt="Untitled-3" src="https://github.com/user-attachments/assets/d2762781-3cf4-42e4-b522-d9e3aaa1d5df" />
 
 # **Your desktop. Your interface.**
 

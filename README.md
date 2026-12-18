@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="1500" height="500" alt="uno5" src="https://github.com/user-attachments/assets/6d555c3d-af5b-4795-93d5-54e65e05eb28" />
+<img width="1500" height="500" alt="Newt JSBanner" src="https://github.com/user-attachments/assets/404ff0e0-c572-4dc8-b1b7-49bfbb774200" />
 
 # **Your desktop. Your interface.**
 

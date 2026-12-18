@@ -1,6 +1,7 @@
  <div align="center">
 
-<img width="1500" height="500" alt="Untitled-3" src="https://github.com/user-attachments/assets/d2762781-3cf4-42e4-b522-d9e3aaa1d5df" />
+<img width="1500" height="500" alt="uno3" src="https://github.com/user-attachments/assets/341c3ae5-ba0c-4fd9-9cf6-fe6c7e1c7f4f" />
+
 
 # **Your desktop. Your interface.**
 

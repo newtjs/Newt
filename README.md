@@ -1,45 +1,280 @@
-# Newt.js
+ <div align="center">
 
-Newt.js is a desktop application framework for Linux x64 built on Gecko 161.0.1
-with a Node.js main process.
+<img width="1500" height="500" alt="newtbanner" src="https://github.com/user-attachments/assets/f53caa4f-00fc-485b-a8ea-9e6855d345c8" />
 
-- Repository: https://github.com/newtjs/Newt
-- Runtime: https://github.com/newtjs/Newt-Runtime
-- Package: `@newtjs/newt@1.0.0`
+# **Your desktop. Your interface.**
 
-## Install and run an app
+**Powered by Gecko and Node.js.**
+
+[![npm](https://img.shields.io/npm/v/@newtjs/newt?style=flat)](https://www.npmjs.com/package/@newtjs/newt)
+[![License](https://img.shields.io/npm/l/@newtjs/newt?style=flat)](LICENSE)
+[![Tests](https://img.shields.io/github/actions/workflow/status/newtjs/Newt/tests.yml?style=flat&label=tests)](https://github.com/newtjs/Newt/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/actions/workflow/status/newtjs/Newt/release.yml?style=flat&label=release)](https://github.com/newtjs/Newt/actions/workflows/release.yml)
+[![Last Commit](https://img.shields.io/github/last-commit/newtjs/Newt?style=flat)](https://github.com/newtjs/Newt/commits/main)
+
+[Documentation](packages/newt/GUIDE.md) · [npm Package](https://www.npmjs.com/package/@newtjs/newt) · [Runtime](https://github.com/newtjs/Newt-Runtime) · [Releases](https://github.com/newtjs/Newt/releases)
+
+</div>
+
+---
+
+## What is Newt.js?
+
+Newt.js is a desktop application framework for **Linux x64**, powered by the Gecko engine and Node.js.
+
+It provides the native application infrastructure, window management and web rendering capabilities while leaving the interface entirely in your hands.
+
+Build your own application chrome, navigation, toolbars and experiences using HTML, CSS and JavaScript.
+
+> **Newt.js is not a browser. It's a framework for building your own desktop applications.**
+
+---
+
+## Features
+
+| Feature | Description |
+|---|---|
+| **Gecko Engine** | Web rendering powered by Mozilla's Gecko engine. |
+| **Node.js Main Process** | Build your application logic using Node.js. |
+| **BrowserWindow** | Create and manage native application windows. |
+| **WebContentsView** | Embed and control Gecko-powered web content. |
+| **IPC** | Communicate between application processes. |
+| **Preload & Context Bridge** | Explicitly expose application APIs to web pages. |
+| **Sessions** | Manage session data, cookies and storage. |
+| **Downloads** | Handle application downloads. |
+| **Permissions** | Manage web permission requests. |
+| **Native Integration** | Access clipboard, dialogs, shell and menus. |
+| **Application Packaging** | Build self-contained Linux applications. |
+
+---
+
+## Philosophy
+
+- **Your interface, your rules.** Newt.js doesn't impose browser UI, tabs or navigation controls.
+- **Web technologies for the interface.** Use HTML, CSS and JavaScript to create your application's experience.
+- **Node.js for application logic.** Keep native application logic outside the web renderer.
+- **Explicit communication.** Pages don't receive unrestricted Node.js access. Expose only the APIs your application needs.
+- **A pinned runtime.** Every Newt.js release uses a specific Gecko runtime.
+- **Predictable behavior.** Application builds include their own runtime instead of depending on whichever Gecko happens to be installed on the system.
+
+---
+
+## Quick start
+
+### Requirements
+
+- Linux x64.
+- Node.js 22.24.0 or newer.
+- npm.
+- Required system libraries: glibc, GTK 3, libdbus-1, ALSA, ATK/AT-SPI, cairo/pango, X11/XCB and Wayland client libraries.
+
+Newt.js includes its own Node.js and Gecko runtime in built applications. System libraries such as GTK are not bundled.
+
+### Installation
 
 ```bash
 mkdir -p "my app" && cd "my app"
+
 npm init -y
-npm install @newtjs/newt@1.0.0
+
+npm install @newtjs/newt
+
 npx newt init .
-npx newt .          # development
-npx newt build .    # creates dist/<app>/
-./dist/<app>/<app>  # self-contained
 ```
 
-Both `require('newt')` and `require('@newtjs/newt')` work in generated apps.
+### Run in development
 
-`NEWT_RUNTIME_DIR` points to the installed runtime root
-(`bin/newt`, `app/`, `packages/`, `vendor/newt-runtime/`). `NEWT_SKIP_DOWNLOAD=1`
-uses an already prepared runtime.
+```bash
+npx newt .
+```
 
-Application configuration lives in `package.json` under the `newt` key.
+### Build your application
 
-## System requirements
+```bash
+npx newt build .
+```
 
-Linux x64 with glibc, GTK 3, libdbus-1, ALSA, ATK/AT-SPI, cairo/pango,
-X11/XCB and Wayland client libraries. Newt bundles its own Node.js and Gecko
-161.0.1; it does not bundle GTK or other system libraries.
+Your self-contained application will be generated in:
 
-## Developing this repository
+```text
+dist/<app>/
+```
+
+Run it with:
+
+```bash
+./dist/<app>/<app>
+```
+
+---
+
+## Architecture
+
+Newt.js separates application logic, the native host and web rendering.
+
+```mermaid
+flowchart TD
+    A["Application (main.js)"]
+    B["Newt.js API (Node.js)"]
+    C["Authenticated Unix Socket IPC"]
+    D["Muonic (C++ host)"]
+    E["Gecko Renderer"]
+    F["Preload & contextBridge"]
+    G["Application Web UI"]
+
+    A --> B
+    B <--> C
+    C <--> D
+    D <--> E
+    F --> G
+    E --> F
+```
+
+### Main components
+
+- **Muonic:** Native C++ launcher and window infrastructure.
+- **Node.js:** Application logic and Newt.js API.
+- **Gecko:** Web rendering engine.
+- **Preload:** Controlled communication between the application and web content.
+- **IPC:** Authenticated communication between the native host and Node.js.
+
+---
+
+## API overview
+
+Newt.js exposes an application-oriented API inspired by desktop application frameworks.
+
+| Module | Purpose |
+|---|---|
+| `app` | Application lifecycle. |
+| `BrowserWindow` | Native window management. |
+| `WebContentsView` | Web content management. |
+| `webContents` | Navigation and renderer interaction. |
+| `ipcMain` / `ipcRenderer` | Inter-process communication. |
+| `contextBridge` | Controlled API exposure. |
+| `session` | Session and cookie management. |
+| `Menu` / `MenuItem` | Native menus and context menus. |
+| `clipboard` | Clipboard integration. |
+| `dialog` | Native dialogs. |
+| `shell` | Operating system integration. |
+
+See the [complete API guide](packages/newt/GUIDE.md).
+
+---
+
+## Newt-Runtime
+
+Newt.js uses a separately maintained Gecko runtime distribution.
+
+[**Newt-Runtime →**](https://github.com/newtjs/Newt-Runtime)
+
+The runtime repository provides independently distributed Gecko builds, allowing developers to work with and modify the underlying engine without depending on Newt.js releases.
+
+Newt.js pins a specific runtime version for each framework release to maintain reproducible builds.
+
+**Runtime currently used by Newt.js 1.0.0:**
+
+```text
+Gecko 161.0.1
+v161.0.1-gecko
+```
+
+---
+
+## Versioning
+
+Newt.js uses a release strategy that separates framework improvements from Gecko runtime generations.
+
+- **Major releases:** Adopt a new Gecko generation.
+- **Minor releases:** Introduce compatible framework features and improvements.
+- **Patch releases:** Fix bugs and address smaller issues.
+
+The Gecko runtime is pinned independently within every Newt.js release.
+
+See [GitHub Releases](https://github.com/newtjs/Newt/releases).
+
+---
+
+## Project structure
+
+```text
+Newt/
+├── app/                  # Gecko application environment
+├── packages/
+│   ├── newt/             # Node.js API and CLI
+│   └── @newtjs/newt/     # Application package integration
+├── tests/                # Unit, integration and packaging tests
+├── scripts/              # Build and runtime utilities
+├── vendor/               # Runtime dependencies
+└── .github/
+    └── workflows/        # CI and release automation
+```
+
+---
+
+## Development
+
+Clone the repository:
+
+```bash
+git clone https://github.com/newtjs/Newt.git
+cd Newt
+```
+
+Fetch the pinned Gecko runtime:
 
 ```bash
 bash scripts/fetch-gecko.sh
-cmake -B build && cmake --build build
+```
+
+Build the native launcher:
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+Run the test suite:
+
+```bash
 bash tests/run-all.sh all
+```
+
+Run packaging tests:
+
+```bash
 bash tests/packaging/run.js
 ```
 
-The stable runtime pin is `v161.0.1-gecko`. Gecko 162 is not supported by 1.0.0.
+---
+
+## Contributing
+
+Issues and pull requests are welcome!
+
+Before proposing a change, consider:
+
+- Does it improve the desktop application development experience?
+- Does it preserve the separation between Node.js and web content?
+- Does it introduce unnecessary browser functionality?
+- Is the feature worth its long-term maintenance cost?
+
+Newt.js prioritizes a clear architecture, explicit APIs and predictable behavior.
+
+---
+
+## License
+
+Newt.js is distributed under the [MIT License](LICENSE).
+
+<div align="center">
+
+---
+
+**Your desktop. Your interface.**
+
+Built with Gecko and Node.js.
+
+[GitHub](https://github.com/newtjs/Newt) · [npm](https://www.npmjs.com/package/@newtjs/newt) · [Newt-Runtime](https://github.com/newtjs/Newt-Runtime)
+
+</div>

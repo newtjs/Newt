@@ -1,4 +1,4 @@
- <div align="center">
+<div align="center">
 
 <img width="1500" height="500" alt="uno3" src="https://github.com/user-attachments/assets/341c3ae5-ba0c-4fd9-9cf6-fe6c7e1c7f4f" />
 
@@ -35,14 +35,14 @@ Build your own application chrome, navigation, toolbars and experiences using HT
 |---|---|
 | **Gecko Engine** | Web rendering powered by Mozilla's Gecko engine. |
 | **Node.js Main Process** | Build your application logic using Node.js. |
-| **BrowserWindow** | Create and manage native application windows. |
+| **BrowserWindow** | Create the native application window (one per process in 1.0.0). |
 | **WebContentsView** | Embed and control Gecko-powered web content. |
-| **IPC** | Communicate between application processes. |
+| **IPC** | Communicate between the native host, Node.js main process and renderer. |
 | **Preload & Context Bridge** | Explicitly expose application APIs to web pages. |
-| **Sessions** | Manage session data, cookies and storage. |
-| **Downloads** | Handle application downloads. |
-| **Permissions** | Manage web permission requests. |
-| **Native Integration** | Access clipboard, dialogs, shell and menus. |
+| **Sessions** | Manage session partitions, cookies and storage isolation. |
+| **Downloads** | Observe download progress and cancel downloads. |
+| **Permissions** | Handle geolocation and notification decisions; media requests are denied. |
+| **Native Integration** | Optional clipboard, dialog, shell and menu integrations on Linux. |
 | **Application Packaging** | Build self-contained Linux applications. |
 
 ---
@@ -63,9 +63,9 @@ Build your own application chrome, navigation, toolbars and experiences using HT
 ### Requirements
 
 - Linux x64.
-- Node.js 22.24.0 or newer.
+- Node.js 22.24.0 or newer (verified with Node.js 22.24.0 and 24.22.1).
 - npm.
-- Required system libraries: glibc, GTK 3, libdbus-1, ALSA, ATK/AT-SPI, cairo/pango, X11/XCB and Wayland client libraries.
+- Required system libraries: glibc, GTK 3, libdbus-1, ALSA, ATK/AT-SPI, cairo/pango, `libxcb-shape0`, `libxcb-xfixes0`, `libxkbcommon`, `libxrandr` and Wayland client libraries.
 
 Newt.js includes its own Node.js and Gecko runtime in built applications. System libraries such as GTK are not bundled.
 
@@ -76,10 +76,12 @@ mkdir -p "my app" && cd "my app"
 
 npm init -y
 
-npm install @newtjs/newt
+npm install @newtjs/newt@1.0.0
 
 npx newt init .
 ```
+
+Both `require('newt')` and `require('@newtjs/newt')` resolve in generated apps, but they load separate module instances. Choose one import style and use it consistently throughout an application, especially if you rely on shared module state or singletons.
 
 ### Run in development
 
@@ -116,7 +118,7 @@ flowchart TD
     A["Application (main.js)"]
     B["Newt.js API (Node.js)"]
     C["Authenticated Unix Socket IPC"]
-    D["Muonic (C++ host)"]
+    D["Newt.js native host (C++)"]
     E["Gecko Renderer"]
     F["Preload & contextBridge"]
     G["Application Web UI"]
@@ -131,7 +133,7 @@ flowchart TD
 
 ### Main components
 
-- **Muonic:** Native C++ launcher and window infrastructure.
+- **Newt.js native host:** Native C++ launcher and window infrastructure.
 - **Node.js:** Application logic and Newt.js API.
 - **Gecko:** Web rendering engine.
 - **Preload:** Controlled communication between the application and web content.
@@ -146,16 +148,15 @@ Newt.js exposes an application-oriented API inspired by desktop application fram
 | Module | Purpose |
 |---|---|
 | `app` | Application lifecycle. |
-| `BrowserWindow` | Native window management. |
-| `WebContentsView` | Web content management. |
-| `webContents` | Navigation and renderer interaction. |
+| `BrowserWindow` | Native application window. |
+| `View` / `WebContentsView` | View geometry and Gecko-backed web content. |
+| `WebContents` | Navigation and renderer interaction (`view.webContents`). |
 | `ipcMain` / `ipcRenderer` | Inter-process communication. |
 | `contextBridge` | Controlled API exposure. |
-| `session` | Session and cookie management. |
+| `session` | Session partitions and cookies. |
+| `downloads` / `DownloadItem` | Download events and cancellation. |
 | `Menu` / `MenuItem` | Native menus and context menus. |
-| `clipboard` | Clipboard integration. |
-| `dialog` | Native dialogs. |
-| `shell` | Operating system integration. |
+| `clipboard`, `dialog`, `shell` | Optional Linux integrations. |
 
 See the [complete API guide](packages/newt/GUIDE.md).
 
@@ -198,13 +199,14 @@ See [GitHub Releases](https://github.com/newtjs/Newt/releases).
 
 ```text
 Newt/
-├── app/                  # Gecko application environment
-├── packages/
-│   ├── newt/             # Node.js API and CLI
-│   └── @newtjs/newt/     # Application package integration
+├── app/                  # Gecko application shell
+├── packages/newt/        # Node.js API, CLI and npm package
+├── src/                  # Native C++ launcher
 ├── tests/                # Unit, integration and packaging tests
 ├── scripts/              # Build and runtime utilities
-├── vendor/               # Runtime dependencies
+├── vendor/               # Fetched runtime dependencies (gitignored)
+├── CMakeLists.txt
+├── runtime.json
 └── .github/
     └── workflows/        # CI and release automation
 ```
@@ -242,8 +244,12 @@ bash tests/run-all.sh all
 Run packaging tests:
 
 ```bash
-bash tests/packaging/run.js
+node tests/packaging/run.js
 ```
+
+### Publishing
+
+npm Trusted Publishing requires Node.js 22.14.0 or newer and npm 11.5.1 or newer. These are publishing requirements, not runtime requirements for users.
 
 ---
 

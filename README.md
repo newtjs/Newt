@@ -9,8 +9,6 @@
 
 [![npm](https://img.shields.io/npm/v/@newtjs/newt?style=flat)](https://www.npmjs.com/package/@newtjs/newt)
 [![License](https://img.shields.io/npm/l/@newtjs/newt?style=flat)](LICENSE)
-[![Tests](https://img.shields.io/github/actions/workflow/status/newtjs/Newt/tests.yml?style=flat&label=tests)](https://github.com/newtjs/Newt/actions/workflows/tests.yml)
-[![Release](https://img.shields.io/github/actions/workflow/status/newtjs/Newt/release.yml?style=flat&label=release)](https://github.com/newtjs/Newt/actions/workflows/release.yml)
 [![Last Commit](https://img.shields.io/github/last-commit/newtjs/Newt?style=flat)](https://github.com/newtjs/Newt/commits/main)
 
 [Documentation](packages/newt/GUIDE.md) · [npm Package](https://www.npmjs.com/package/@newtjs/newt) · [Runtime](https://github.com/newtjs/Newt-Runtime) · [Releases](https://github.com/newtjs/Newt/releases)

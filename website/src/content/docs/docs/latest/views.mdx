@@ -1,0 +1,52 @@
+---
+title: View and WebContentsView
+description: Geometry, child management, lifecycle and session binding for Newt.js views.
+---
+
+`View` is the container geometry API. `WebContentsView` extends `View` and
+exposes `webContents` for Gecko-rendered web content.
+
+## View
+
+A `View` provides:
+
+- `setBounds({ x, y, width, height })` and `getBounds()`
+- `setVisible(visible)`
+- `addChildView(view)` and `removeChildView(view)`
+- `children`
+
+## WebContentsView
+
+A `WebContentsView` is a view with a `webContents` object. It is created
+without loading anything; attach it to a parent view, then load a URL or file
+through its `webContents`.
+
+```js
+const { session, WebContentsView } = require('@newtjs/newt');
+
+const work = session.fromPartition('persist:work');
+const view = new WebContentsView({ session: work });
+
+view.setBounds({ x: 0, y: 76, width: 1100, height: 744 });
+win.contentView.addChildView(view);
+view.webContents.loadURL('https://example.com');
+```
+
+A session passed at creation is fixed for the life of the view and cannot be
+changed later. `view.webContents.session === work`. See
+[Sessions](../sessions/).
+
+## Lifecycle
+
+Views are created lazily when attached and use an ACK-aware lifecycle:
+
+```text
+new -> creating -> created -> destroying -> destroyed
+```
+
+Views can be detached with `removeChildView()` and attached again later.
+`destroy()` is idempotent.
+
+`setVisible(false)` hides a view without removing it from the tree. Keyboard
+focus can be moved to a view's content with `view.webContents.focus()`; other
+views are unaffected.

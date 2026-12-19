@@ -1,0 +1,89 @@
+---
+title: Introduction
+description: What Newt.js is, what it provides, and how the app page and web views fit together.
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Newt.js is a desktop application runtime for Linux x64. It provides a thin
+integration layer between a Node.js application and the Gecko engine, so you
+get web views, navigation, page events and secure messaging while you build
+the browser interface yourself.
+
+Tabs, toolbars, an address bar, bookmarks and a download list are application
+responsibilities. Newt.js supplies the window, the views and the boundaries
+between Node.js and web content.
+
+## How it is put together
+
+A Newt.js application has two kinds of documents:
+
+- The **app page** is the HTML document loaded by `BrowserWindow`. It draws
+  your interface and may load a preload script that exposes a small API with
+  `contextBridge`.
+- **Web content** is hosted by `WebContentsView`. Each view carries a
+  `WebContents` object for navigation, history, events, zoom and page control.
+  Content in a view does not receive the preload API.
+
+Application logic runs in a Node.js main process. A native C++ host owns the
+window, view embedding and Gecko integration, and Node.js controls it over an
+authenticated Unix-domain socket.
+
+## First look
+
+```js
+const { app, BrowserWindow, WebContentsView } = require('@newtjs/newt');
+
+app.whenReady().then(() => {
+  const win = new BrowserWindow({
+    title: 'My browser',
+    width: 1100,
+    height: 820,
+    preload: 'preload.js', // optional; exposes a safe API to the app page
+  });
+  win.loadFile('src/index.html');
+
+  const view = new WebContentsView();
+  view.setBounds({ x: 0, y: 76, width: 1100, height: 744 });
+  win.contentView.addChildView(view);
+  view.webContents.loadURL('https://example.com');
+});
+```
+
+The app page in `src/index.html` owns the toolbar and tabs and calls the API
+exposed by `preload.js`. Gecko content lives in the child view, and the two
+documents are isolated from each other.
+
+## Requirements at a glance
+
+- Linux x64. Newt.js does not support Windows or macOS.
+- Node.js and npm to install the package and run the `newt` CLI. Built
+  applications ship their own Node.js and Gecko runtime.
+- The required Linux system libraries listed in the
+  [installation guide](installation/#required-system-libraries). Newt.js
+  does not bundle GTK or the other system libraries.
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard
+    title="Getting started"
+    description="Install the package, scaffold an app, run it and build a self-contained binary."
+    href="getting-started/"
+  />
+  <LinkCard
+    title="Why Newt.js?"
+    description="The design choices behind an app-owned interface and explicit APIs."
+    href="why-newt/"
+  />
+  <LinkCard
+    title="Architecture"
+    description="How Node.js, the native host, Gecko and the app page communicate."
+    href="architecture/"
+  />
+  <LinkCard
+    title="API overview"
+    description="Every public module and where to read its reference."
+    href="api/"
+  />
+</CardGrid>

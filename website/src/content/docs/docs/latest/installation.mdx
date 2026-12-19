@@ -1,0 +1,108 @@
+---
+title: Installation
+description: Package layout, pinned Gecko runtime, system libraries, environment variables and data locations for @newtjs/newt.
+---
+
+Newt.js is published as the npm package `@newtjs/newt`. In application code
+the runtime name is `newt`.
+
+```bash
+mkdir -p "my app" && cd "my app"
+npm init -y
+npm install @newtjs/newt
+```
+
+During `postinstall`, the package installs its runtime and downloads the
+pinned Gecko runtime.
+
+## Requirements
+
+- Linux x64.
+- Node.js and npm to install the package and run the `newt` CLI. Built
+  applications ship their own Node.js and Gecko runtime.
+- Publishing with npm Trusted Publishing requires a Node.js and npm release
+  that supports it. These are publishing requirements, not runtime requirements
+  for users.
+
+### Required system libraries
+
+Newt.js is **not** dependency-free. The bundled Gecko runtime requires a Linux
+x64 system with:
+
+- glibc
+- GTK 3
+- `libdbus-1`
+- ALSA
+- ATK/AT-SPI
+- cairo and pango
+- X11/XCB (`libxcb-shape0`, `libxcb-xfixes0`)
+- `libxkbcommon`
+- `libxrandr`
+- Wayland client libraries
+
+The native launcher links only `libstdc++`, `libc` and pthreads. GTK and the
+other system libraries are not bundled.
+
+## Distribution pieces
+
+Two artifacts are involved at install time:
+
+- The npm package `@newtjs/newt` contains the API, types, CLI, app shell,
+  documentation and the embedded native core `bin/newt-linux-x64`, built from
+  the Newt.js source tree. The installer never downloads a Core release.
+- The pinned Gecko runtime is downloaded during install with a pinned SHA-256
+  digest. The artifact name is `newt-runtime-linux-x64.tar.gz`.
+
+`runtime.json` in the package therefore pins only Gecko. npm installation uses
+the embedded native core and never downloads a separate Core release. A
+standalone Core release may be published separately for users who prefer a
+standalone binary.
+
+## Runtime layout and environment variables
+
+When `NEWT_RUNTIME_DIR` is set, it is the installed runtime root used by both
+Node.js and the native launcher:
+
+```text
+<root>/bin/newt
+<root>/app/application.ini
+<root>/packages/newt/index.js
+<root>/vendor/newt-runtime/bin/{firefox,node,libxul.so}
+```
+
+Without `NEWT_RUNTIME_DIR`, the launcher derives the same root from its own
+executable path. The working directory is never used to select a runtime.
+
+| Variable | Purpose |
+| --- | --- |
+| `NEWT_RUNTIME_DIR` | Sets the installed runtime root used by Node.js and the native launcher. |
+| `NEWT_SKIP_DOWNLOAD` | When set to `1`, skips installation checks. Intended only for offline or prepared runtimes. |
+| `NEWT_CORE_BINARY` | Packaging-test override for the native core binary. |
+| `NEWT_GECKO_ARCHIVE` | Packaging-test override for the Gecko runtime archive. |
+
+## Data locations
+
+| Data | Location |
+| --- | --- |
+| Gecko profile | `~/.config/newt/profiles/<app-slug>` |
+| Node.js `app.getPath('userData')` | `~/.newt/<app-directory-name>`, which stores `sessions.json` and other Newt.js state |
+| Downloads | The default Gecko Downloads directory, `~/Downloads` |
+| Desktop entry | `~/.local/share/applications/<app-slug>.desktop` |
+
+The Gecko profile is not private or ephemeral storage. In particular, `temp:`
+session partitions keep their data in the profile and do not physically erase
+it on exit. See [Sessions](../sessions/).
+
+## Known distribution limitations
+
+- The bundled Gecko runtime is pinned; `application.ini` rejects mismatched
+  versions.
+- Camera and microphone requests are denied; see [Permissions](../permissions/).
+  Autoplay limitations from the runtime still apply.
+- X11/XTest-driven tests need a display; CI uses Xvfb and Openbox.
+
+## System requirements for end users
+
+Built applications include their own Node.js and Gecko runtime. The target
+Linux x64 machine still needs the system libraries listed above. The runtime
+is pinned per Newt.js release, so a system Gecko installation is not used.

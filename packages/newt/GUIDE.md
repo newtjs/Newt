@@ -17,17 +17,16 @@ Newt is published as `@newtjs/newt`. In app code the runtime name is `newt`:
 mkdir -p "my app" && cd "my app"
 npm init -y
 npm install @newtjs/newt@1.0.0
-npx newt init .     # creates package.json, main.js, preload.js, src/
+npx newt init .     # adds main.js, preload.js, src/; updates package.json
 npx newt .          # development
 npx newt build .    # dist/<app>/
 ./dist/<app>/<app>  # self-contained application
 ```
 
 `require('newt')` and `require('@newtjs/newt')` both resolve in generated
-apps: the first through the runtime alias directory, the second through an
-explicit scoped alias. They are separate module instances, so choose one
-import style per application and use it consistently if you rely on shared
-module state or singletons.
+apps and point to the same module instance. The `newt` name is a supported
+alias; `@newtjs/newt` is the canonical package name. Use either import style
+consistently within an application.
 
 ### Required system libraries
 
@@ -86,7 +85,7 @@ who prefer a standalone binary, but npm installation does not use it.)
 ## Quick start
 
 ```js
-const { app, BrowserWindow, WebContentsView } = require('newt');
+const { app, BrowserWindow, WebContentsView } = require('@newtjs/newt');
 
 app.whenReady().then(() => {
   const win = new BrowserWindow({
@@ -239,7 +238,7 @@ inside the app profile: cookies, localStorage, IndexedDB and cache are
 isolated per partition. It is not a separate Gecko profile.
 
 ```js
-const { session, WebContentsView } = require('newt');
+const { session, WebContentsView } = require('@newtjs/newt');
 
 session.defaultSession;                          // userContextId 0 (the profile default)
 const work = session.fromPartition('persist:work'); // stable id, persisted under userData
@@ -275,7 +274,7 @@ they are exposed as one global object — they are not per-view and not
 per-session (Gecko does not attribute downloads to a view):
 
 ```js
-const { downloads } = require('newt');
+const { downloads } = require('@newtjs/newt');
 
 downloads.on('started', (item) => {
   console.log(item.url, item.filename, item.path);
@@ -318,7 +317,7 @@ same store with suffixed keys (`geo^userContextId=<id>`), while the
 default session uses Gecko's native keys.
 
 ```js
-const { session } = require('newt');
+const { session } = require('@newtjs/newt');
 const sess = session.fromPartition('persist:work');
 
 await sess.permissions.get('https://example.com', 'geolocation');
@@ -390,7 +389,7 @@ with an Electron-style payload; there is no default menu and no Firefox menu.
 Build the menu in Node with `Menu.buildFromTemplate()`:
 
 ```js
-const { Menu, clipboard } = require('newt');
+const { Menu, clipboard } = require('@newtjs/newt');
 
 wc.on('context-menu', (event, params) => {
   const menu = Menu.buildFromTemplate([
@@ -422,7 +421,7 @@ The app page may load a preload script that exposes a small, serializable API:
 
 ```js
 // preload.js
-const { contextBridge, ipcRenderer } = require('newt');
+const { contextBridge, ipcRenderer } = require('@newtjs/newt');
 
 // Page callbacks cannot cross the contextBridge proxy; only plain values
 // can. Implement subscriptions in preload as a promise-returning queue:

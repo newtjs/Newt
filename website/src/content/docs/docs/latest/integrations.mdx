@@ -1,0 +1,47 @@
+---
+title: Optional integrations
+description: Linux convenience modules for clipboard, shell and dialog in Newt.js.
+---
+
+Newt.js includes three convenience modules for common desktop integration
+tasks: `clipboard`, `shell` and `dialog`. They are optional helpers and use
+Linux facilities.
+
+## clipboard
+
+```js
+const { clipboard } = require('@newtjs/newt');
+
+clipboard.writeText('Copied from Node.js');
+const text = clipboard.readText();
+```
+
+`clipboard` provides `readText` and `writeText`. On Linux it uses
+`xclip` or `wl-copy` as available.
+
+## shell
+
+`shell` provides `openExternal` and `openPath`. On Linux it uses `xdg-open`.
+
+```js
+const { shell } = require('@newtjs/newt');
+
+await shell.openExternal('https://example.com');
+```
+
+## dialog
+
+`dialog` provides `showOpenDialog` and `showSaveDialog`. It currently uses
+`zenity` on Linux and honors these options:
+
+- `title`
+- `defaultPath`
+- `filters`
+- `multiSelections` for the open dialog
+
+## Platform scope
+
+These integrations target Linux. Windows and macOS backends are pending. The
+native launcher and IPC also use POSIX facilities (`AF_UNIX`, `xdg-open`,
+`zenity`, `xclip` or `wl-copy`), so Windows and macOS support requires backend
+work across the runtime.

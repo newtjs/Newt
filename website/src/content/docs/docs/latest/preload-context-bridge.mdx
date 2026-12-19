@@ -1,0 +1,59 @@
+---
+title: Preload and contextBridge
+description: Expose a small, serializable API from preload.js to the BrowserWindow app page with contextBridge.
+---
+
+The app page may load a preload script that exposes a small, serializable API
+with `contextBridge`. Only the keys you explicitly expose become visible to
+the page. Functions are proxied through IPC, and no Node.js object crosses into
+web content.
+
+The content of a `WebContentsView` does not receive the preload API. The
+preload script belongs to the `BrowserWindow` app page only.
+
+## Example
+
+```js
+// preload.js
+const { contextBridge, ipcRenderer } = require('@newtjs/newt');
+
+// Page callbacks cannot cross the contextBridge proxy; only plain values
+// can. Implement subscriptions in preload as a promise-returning queue:
+const queue = [];
+const waiters = [];
+
+ipcRenderer.on('view:state', (_event, state) => {
+  if (waiters.length) waiters.shift()(state);
+  else queue.push(state);
+});
+
+contextBridge.exposeInMainWorld('api', {
+  navigate: (url) => ipcRenderer.invoke('view:navigate', url),
+  nextState: () =>
+    queue.length
+      ? Promise.resolve(queue.shift())
+      : new Promise((resolve) => waiters.push(resolve)),
+});
+```
+
+The app page consumes the stream with a loop:
+
+```js
+while (true) {
+  const state = await window.api.nextState();
+  apply(state);
+}
+```
+
+## Rules
+
+- Only keys explicitly passed to `exposeInMainWorld()` are visible to the app
+  page.
+- Page callbacks cannot cross the `contextBridge` proxy. Only plain values can,
+  so subscription APIs should use a promise-returning queue as shown above.
+- No Node.js object crosses into web content.
+- The `WebContentsView` document receives none of this API.
+- Preload scripts import `contextBridge` and `ipcRenderer` from `newt`.
+
+See [IPC](../ipc/) for the main-process side, and
+[BrowserWindow](../browser-window/) for the `preload` option.

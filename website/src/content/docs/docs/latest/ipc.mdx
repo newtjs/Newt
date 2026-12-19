@@ -1,0 +1,67 @@
+---
+title: IPC
+description: Request and notification channels between Node.js and the app page preload script, and the transport underneath.
+---
+
+IPC connects the Node.js main process with the app page through its preload
+script. Web pages in a `WebContentsView` are not part of this channel.
+
+## Requests from the app page
+
+`ipcMain.handle(channel, handler)` registers a handler invoked from the app
+page via `ipcRenderer.invoke(channel, ...args)`. The handler receives
+`(event, ...args)` with `event.sender` set to the host `BrowserWindow`, and
+answers by returning a value.
+
+```js
+// main.js
+const { ipcMain } = require('@newtjs/newt');
+
+ipcMain.handle('view:navigate', async (event, url) => {
+  // event.sender is the host BrowserWindow
+  await view.webContents.loadURL(url);
+  return view.webContents.getURL();
+});
+```
+
+```js
+// preload.js
+const { contextBridge, ipcRenderer } = require('@newtjs/newt');
+
+contextBridge.exposeInMainWorld('api', {
+  navigate: (url) => ipcRenderer.invoke('view:navigate', url),
+});
+```
+
+## Notifications from Node.js
+
+`ipcRenderer.on` and `ipcRenderer.once` in preload subscribe to messages sent
+from Node.js with `BrowserWindow.sendToRenderer(channel, ...args)`. Listeners
+receive `(event, ...args)` with `event.sender === 'main'`.
+`removeListener()` and `off()` unsubscribe a previously registered listener.
+
+```js
+// main.js
+win.sendToRenderer('view:state', { url: view.webContents.getURL() });
+```
+
+```js
+// preload.js
+ipcRenderer.on('view:state', (_event, state) => {
+  // forward to the app page through contextBridge
+});
+```
+
+There is no fire-and-forget renderer-to-Node channel. Use `invoke` and
+`handle` for requests, and `sendToRenderer` for notifications.
+
+## Scope and transport
+
+- `WebContents` has no `send()` method. Pages inside a `WebContentsView`
+  receive no IPC from Newt.js.
+- The transport between Node.js and the native host is a Unix-domain socket
+  with newline-delimited JSON and token authentication.
+- Text is UTF-8 end to end.
+- The preload script is the only page-side surface for IPC. Only functions
+  explicitly exposed with `contextBridge` reach the app page; see
+  [Preload and contextBridge](../preload-context-bridge/).

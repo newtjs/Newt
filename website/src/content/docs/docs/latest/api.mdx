@@ -1,0 +1,61 @@
+---
+title: API overview
+description: Public modules in @newtjs/newt and where each one is documented.
+---
+
+The Newt.js API is application-oriented. Modules are imported from `newt` or
+`@newtjs/newt`; both resolve in generated apps, but they are separate module
+instances, so pick one import style and use it consistently.
+
+## Modules
+
+| Module | Purpose | Reference |
+| --- | --- | --- |
+| `app` | Application lifecycle, paths, version and app events. | [app module](#app-module) |
+| `BrowserWindow` | Host window that loads the app page and holds `contentView`. | [BrowserWindow](../browser-window/) |
+| `View` | Container geometry and child view management. | [View and WebContentsView](../views/) |
+| `WebContentsView` | A view with `webContents` for Gecko-rendered content. | [View and WebContentsView](../views/) |
+| `WebContents` | Navigation, history, page info, events, zoom, find and script execution. | [WebContents](../web-contents/) |
+| `session` | `defaultSession` and `fromPartition`, cookies and permission decisions. | [Sessions](../sessions/) |
+| `downloads` | Profile-wide download events and cancellation. | [Downloads](../downloads/) |
+| `Menu` | Native menus and context menus. | [Menus and context menus](../menus/) |
+| `contextBridge` | Controlled API exposure from preload to the app page. | [Preload and contextBridge](../preload-context-bridge/) |
+| `ipcMain` / `ipcRenderer` | Request and notification channels. | [IPC](../ipc/) |
+| `clipboard`, `shell`, `dialog` | Optional Linux convenience integrations. | [Optional integrations](../integrations/) |
+
+## app module
+
+`app` provides:
+
+- `whenReady()`
+- `quit()`
+- `getPath(name)`
+- `getVersion()`
+- `getName()`
+- `userAgentFallback`
+
+Events are `before-quit` (emitted once by `quit()`), `ready-to-show`, `closed`
+and `window-all-closed`.
+
+`getPath('userData')` returns `~/.newt/<app directory name>`, using the
+basename of the application directory. `quit()` closes Gecko first and then
+terminates Node.js, and is safe to call before or after creating a window.
+
+## Context menus
+
+`WebContents` emits `context-menu` with an Electron-style payload. Build a
+menu in Node.js with `Menu.buildFromTemplate()` and open it with `popup()`.
+See [Menus and context menus](../menus/).
+
+## Permissions
+
+`session.permissions` handles stored decisions for geolocation and
+notifications, and `session.setPermissionRequestHandler()` handles live
+requests. Camera and microphone requests are always denied. See
+[Permissions](../permissions/).
+
+## Installation and packaging
+
+For the CLI workflow, see [Getting started](../getting-started/) and
+[Installation](../installation/). For known gaps, see
+[Limitations](../limitations/).

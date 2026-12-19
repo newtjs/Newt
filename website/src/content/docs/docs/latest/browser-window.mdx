@@ -1,0 +1,69 @@
+---
+title: BrowserWindow
+description: The Newt.js host window, its methods, events and single-window limit.
+---
+
+`BrowserWindow` is the native application window. It loads the app page and
+exposes `contentView` for child views. It is only the host window: it has no
+`webContents` property, and web content lives in a `WebContentsView`.
+
+Newt.js supports a single `BrowserWindow` per process. Creating a second one
+throws.
+
+## Creating a window
+
+```js
+const { app, BrowserWindow, WebContentsView } = require('@newtjs/newt');
+
+app.whenReady().then(() => {
+  const win = new BrowserWindow({
+    title: 'My browser',
+    width: 1100,
+    height: 820,
+    preload: 'preload.js', // optional; exposes a safe API to the app page
+  });
+  win.loadFile('src/index.html');
+});
+```
+
+The `preload` option is optional and exposes a controlled API to the app page
+through `contextBridge`. Web content inside a `WebContentsView` does not
+receive that API. See [Preload and contextBridge](../preload-context-bridge/).
+
+## Methods and properties
+
+| Member | Description |
+| --- | --- |
+| `loadFile(relativePath)` | Load the app page from a path relative to the app directory. |
+| `loadURL(url)` | Load the app page from a URL. |
+| `setTitle(title)` | Set the window title. |
+| `minimize()`, `maximize()`, `close()` | Window controls. |
+| `getSize()` | Current outer window size as `{ width, height }`. |
+| `contentView` | Root `View` where child views are attached. |
+| `sendToRenderer(channel, ...args)` | Notify this window's renderer through preload `ipcRenderer.on` listeners. |
+
+## Events
+
+- `resize` fires with the new size.
+- `focus` fires when the window receives focus.
+- `closed` fires exactly once when the window closes, before the app-level
+  `closed` and `window-all-closed` events.
+
+## Hosting web content
+
+Attach a `WebContentsView` to the window's root `contentView` and position it
+with bounds. The app page keeps its own document above or beside the view, so
+the two documents stay isolated.
+
+```js
+const view = new WebContentsView();
+view.setBounds({ x: 0, y: 76, width: 1100, height: 744 });
+win.contentView.addChildView(view);
+view.webContents.loadURL('https://example.com');
+```
+
+`BrowserWindow` has no `webContents` property and does not send IPC to web
+content. Communication with the app renderer uses
+`BrowserWindow.sendToRenderer()` for Node.js to renderer notifications and
+`ipcRenderer.invoke()` from the preload script for renderer to Node.js
+requests. See [IPC](../ipc/).

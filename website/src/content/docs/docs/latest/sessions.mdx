@@ -1,0 +1,75 @@
+---
+title: Sessions
+description: "Gecko origin-attribute partitions, persist: and temp: ids, cookies and session storage behavior."
+---
+
+A `Session` is a Gecko origin-attributes partition (`userContextId`) inside the
+app profile. Cookies, `localStorage`, IndexedDB and cache are isolated per
+partition. It is not a separate Gecko profile.
+
+```js
+const { session, WebContentsView } = require('@newtjs/newt');
+
+session.defaultSession; // userContextId 0 (the profile default)
+const work = session.fromPartition('persist:work'); // stable id, persisted under userData
+const tab = session.fromPartition('temp:tab'); // isolated id, never reused across runs
+
+new WebContentsView({ session: work }); // session is fixed at creation
+view.webContents.session === work;
+```
+
+## Partitions
+
+`fromPartition` accepts `persist:<name>` or `temp:<name>`. Names may contain
+letters, digits, `.`, `_` and `-`, up to 64 characters. Anything else throws.
+
+- Repeated calls with the same partition id return the same instance.
+- Persistent ids are allocated sequentially and recorded in `sessions.json`
+  under `app.getPath('userData')`. Writes are atomic, and a corrupt file is
+  moved aside and rebuilt. `userData` is `~/.newt/<app-directory-name>`.
+- A view's session cannot change after creation.
+- `temp:` partitions have a temporary identity only. Their data is not
+  physically erased when the application exits and may remain in the profile.
+  Do not treat `temp:` sessions as private or ephemeral storage.
+
+## Cookies
+
+`session.cookies.get`, `set` and `remove` operate only on that partition's
+cookie store, through Gecko's cookie service with the partition's origin
+attributes. There is no `flushStore`; Gecko persists cookies itself.
+
+- `set` takes `{ url, name, value?, domain?, path?, secure?, httpOnly?, expirationDate?, sameSite? }`.
+  `expirationDate` is in seconds.
+- `get` filters by `url`, `domain`, `name`, `path`, `secure` and `session`.
+- `remove` takes `{ url? | domain?, name, path? }` and resolves whether
+  anything was removed.
+
+```js
+await work.cookies.set({
+  url: 'https://example.com',
+  name: 'theme',
+  value: 'dark',
+  path: '/',
+  secure: true,
+  sameSite: 'lax',
+});
+
+const cookies = await work.cookies.get({ url: 'https://example.com' });
+const removed = await work.cookies.remove({
+  url: 'https://example.com',
+  name: 'theme',
+});
+```
+
+## Permissions
+
+Stored permission decisions are scoped to a session and live alongside its
+cookie and storage partition. See [Permissions](../permissions/) for
+`session.permissions` and live permission request handlers.
+
+## Limits
+
+- Sessions partition storage inside one Gecko profile; they are not separate
+  browser profiles.
+- Downloads are profile-wide and are not attributed to a session or view. See
+  [Downloads](../downloads/).

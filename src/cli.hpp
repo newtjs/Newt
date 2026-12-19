@@ -177,7 +177,7 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
 
     WriteFile(target / "main.js",
         "'use strict';\n\n"
-        "const { app, BrowserWindow, ipcMain } = require('newt');\n\n"
+        "const { app, BrowserWindow, ipcMain } = require('@newtjs/newt');\n\n"
         "app.whenReady().then(() => {\n"
         "  ipcMain.handle('app:info', () => ({\n"
         "    name: app.getName(),\n"
@@ -197,7 +197,7 @@ inline bool HandleInit(int argc, char* argv[], const fs::path& shellAppDir) {
 
     WriteFile(target / "preload.js",
         "'use strict';\n\n"
-        "const { contextBridge, ipcRenderer } = require('newt');\n\n"
+        "const { contextBridge, ipcRenderer } = require('@newtjs/newt');\n\n"
         "contextBridge.exposeInMainWorld('api', {\n"
         "  getInfo: () => ipcRenderer.invoke('app:info'),\n"
         "  platform: process.platform\n"

@@ -1,0 +1,129 @@
+---
+import HomeLayout from '../layouts/HomeLayout.astro';
+import SiteNav from '../components/home/SiteNav.astro';
+import Hero from '../components/home/Hero.astro';
+import FeatureGrid from '../components/home/FeatureGrid.astro';
+import QuickStart from '../components/home/QuickStart.astro';
+import SiteFooter from '../components/home/SiteFooter.astro';
+import { docs } from '../lib/site';
+---
+
+<HomeLayout
+  title="Newt.js | Your desktop. Your interface."
+  description="Newt.js is a desktop application runtime that pairs a Node.js main process with Gecko-rendered views. Build your own window, interface and API boundaries."
+>
+  <SiteNav />
+  <main id="main">
+    <Hero />
+    <FeatureGrid />
+    <QuickStart />
+    <section class="section home-docs" aria-labelledby="docs-title">
+      <div class="container">
+        <header class="home-docs__head">
+          <h2 class="section-title" id="docs-title">How the pieces fit together.</h2>
+          <p class="section-lede">
+            Architecture, the API surface, sessions, menus and deployment are covered in the
+            documentation.
+          </p>
+        </header>
+
+        <div class="docs-links">
+          <a class="docs-link" href={docs.architecture}>
+            <span class="docs-link__title">Architecture</span>
+            <span class="docs-link__desc">How Node.js, the native host and Gecko fit together.</span>
+          </a>
+          <a class="docs-link" href={docs.api}>
+            <span class="docs-link__title">API overview</span>
+            <span class="docs-link__desc">Public modules and where each one is documented.</span>
+          </a>
+          <a class="docs-link" href={docs.home}>
+            <span class="docs-link__title">All documentation</span>
+            <span class="docs-link__desc">Guides, reference pages and limitations.</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</HomeLayout>
+
+<style>
+  .home-docs__head {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    align-items: end;
+    gap: clamp(2rem, 5vw, 5rem);
+    margin-bottom: clamp(2.5rem, 5vw, 4rem);
+  }
+
+  .home-docs__head .section-lede {
+    justify-self: end;
+  }
+
+  .docs-links {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(1rem, 2.5vw, 2rem);
+  }
+
+  .docs-link {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+    padding-block: 1.1rem 1.4rem;
+    border-top: 1px solid var(--line);
+    color: var(--text);
+    text-decoration: none;
+    transition: border-color 160ms ease;
+  }
+
+  .docs-link:hover {
+    border-color: var(--text);
+  }
+
+  .docs-link__title {
+    font-family: var(--font-display);
+    font-size: clamp(1.35rem, 2vw, 1.65rem);
+    font-weight: 620;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 0.18em;
+    transition: text-decoration-color 160ms ease;
+  }
+
+  .docs-link:hover .docs-link__title {
+    text-decoration-color: currentColor;
+  }
+
+  .docs-link__desc {
+    color: var(--muted);
+    font-size: 0.92rem;
+    line-height: 1.62;
+    text-wrap: pretty;
+  }
+
+  @media (max-width: 760px) {
+    .home-docs__head {
+      grid-template-columns: 1fr;
+      align-items: start;
+      gap: 1.25rem;
+    }
+
+    .home-docs__head .section-lede {
+      justify-self: start;
+    }
+
+    .docs-links {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+
+    .docs-link {
+      padding-block: 1rem 1.25rem;
+    }
+  }
+</style>

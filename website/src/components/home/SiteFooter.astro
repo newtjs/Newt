@@ -1,0 +1,181 @@
+---
+import Icon from '../Icon.astro';
+import Logo from '../Logo.astro';
+import { docs, external, href } from '../../lib/site';
+
+const projectLinks = [
+  { label: 'GitHub', href: external.github },
+  { label: 'npm', href: external.npm },
+  { label: 'Newt-Runtime', href: external.runtime },
+  { label: 'License', href: external.license },
+];
+---
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer__top">
+      <div class="footer__brand">
+        <a class="footer__brand-link" href={href('/')} aria-label="Newt.js home">
+          <Logo class="footer__logo" />
+          <span>Newt.js</span>
+        </a>
+        <p>Desktop applications with an interface you own and APIs you choose.</p>
+      </div>
+
+      <nav class="footer__nav" aria-label="Footer">
+        <div class="footer__col">
+          <h2 class="footer__heading">Docs</h2>
+          <ul>
+            <li><a href={docs.home}>Documentation</a></li>
+            <li><a href={docs.gettingStarted}>Getting started</a></li>
+            <li><a href={docs.api}>API overview</a></li>
+            <li><a href={docs.why}>Why Newt.js?</a></li>
+          </ul>
+        </div>
+        <div class="footer__col">
+          <h2 class="footer__heading">Project</h2>
+          <ul>
+            {
+              projectLinks.map((link) => (
+                <li>
+                  <a href={link.href} target="_blank" rel="noopener noreferrer">
+                    {link.label}
+                    <Icon name="external" />
+                  </a>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+      </nav>
+    </div>
+
+    <div class="footer__bottom">
+      <p>Newt.js</p>
+      <p>Your desktop. Your interface.</p>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .site-footer {
+    padding-block: clamp(3rem, 6vw, 4.5rem) 1.6rem;
+    border-top: 1px solid var(--line);
+    background: var(--surface-soft);
+  }
+
+  .footer__top {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 2.5rem 4rem;
+  }
+
+  .footer__brand-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-family: var(--font-display);
+    font-size: 1.2rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    text-decoration: none;
+  }
+
+  .footer__brand-link :global(.footer__logo) {
+    width: 44px;
+    height: 44px;
+    object-fit: contain;
+  }
+
+  .footer__brand > p {
+    max-width: 40ch;
+    margin-top: 1.05rem;
+    color: var(--muted);
+    font-size: 0.92rem;
+    line-height: 1.65;
+    text-wrap: pretty;
+  }
+
+  .footer__nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem 2rem;
+  }
+
+  .footer__heading {
+    font-family: var(--font-body);
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 1.4;
+    text-transform: none;
+    color: var(--text-soft);
+  }
+
+  .footer__col ul {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    margin: 0.9rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .footer__col a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding-block: 0.18rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+    line-height: 1.45;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 0.2em;
+    transition:
+      color 160ms ease,
+      text-decoration-color 160ms ease;
+  }
+
+  .footer__col a:hover {
+    color: var(--text);
+    text-decoration-color: currentColor;
+  }
+
+  .footer__col a :global(svg) {
+    width: 1em;
+    height: 1em;
+    color: var(--muted);
+  }
+
+  .footer__bottom {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    margin-top: clamp(2.5rem, 5vw, 3.5rem);
+    padding-top: 1.35rem;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.5;
+  }
+
+  @media (max-width: 780px) {
+    .footer__top {
+      grid-template-columns: 1fr;
+      gap: 2.25rem;
+    }
+  }
+
+  @media (max-width: 460px) {
+    .footer__nav {
+      grid-template-columns: 1fr;
+      gap: 1.75rem;
+    }
+  }
+</style>

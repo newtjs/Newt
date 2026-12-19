@@ -1,0 +1,129 @@
+---
+const features = [
+  {
+    api: 'WebContentsView',
+    title: 'Engine-backed views',
+    body: 'Web content renders inside Gecko with a WebContentsView. Each view tracks its own navigation, history, zoom, in-page find and load events.',
+  },
+  {
+    api: "require('@newtjs/newt')",
+    title: 'Node.js integration',
+    body: "Application logic runs in a Node.js main process. The app lifecycle, window host, sessions, menus and downloads are controlled from JavaScript through require('@newtjs/newt').",
+  },
+  {
+    api: 'BrowserWindow',
+    title: 'Your own interface',
+    body: 'Newt.js draws no tabs, address bar or browser frame. The app page is plain HTML, CSS and JavaScript, so every toolbar, sidebar and control belongs to your design.',
+  },
+  {
+    api: 'contextBridge',
+    title: 'Controlled APIs',
+    body: 'The app page reaches Node.js only through functions a preload script exposes with contextBridge. Content in WebContentsView receives no preload API at all.',
+  },
+  {
+    api: 'session, downloads',
+    title: 'Sessions and downloads',
+    body: 'persist: and temp: partitions isolate cookies, localStorage, IndexedDB and cache per session. Downloads are observed profile-wide with progress events and cancellation from Node.',
+  },
+  {
+    api: 'npx newt build',
+    title: 'Self-contained builds',
+    body: 'npx newt build . packages the application with its own Node.js and pinned runtime. The output in dist/<app>/ does not depend on a separate system engine.',
+  },
+];
+---
+
+<section class="section features" id="features" aria-labelledby="features-title">
+  <div class="container">
+    <header class="section-head">
+      <h2 class="section-title" id="features-title">A narrow runtime with clear edges.</h2>
+      <p class="section-lede">
+        Newt.js handles the window, web views, sessions and messaging. Everything a user clicks on
+        before the page loads remains your application’s responsibility.
+      </p>
+    </header>
+
+    <div class="feature-list">
+      {
+        features.map((feature) => (
+          <article class="feature">
+            <div class="feature__head">
+              <h3 class="feature__title">{feature.title}</h3>
+              <code class="feature__api">{feature.api}</code>
+            </div>
+            <p class="feature__body">{feature.body}</p>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  .features {
+    background: var(--ink);
+  }
+
+  .feature-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: clamp(2rem, 5vw, 4.5rem);
+  }
+
+  .feature {
+    min-width: 0;
+    padding-block: 1.35rem 1.8rem;
+    border-top: 1px solid var(--line);
+    transition: border-color 160ms ease;
+  }
+
+  .feature:hover {
+    border-color: var(--line-strong);
+  }
+
+  .feature__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+  }
+
+  .feature__title {
+    min-width: 0;
+    font-family: var(--font-display);
+    font-size: clamp(1.25rem, 1.7vw, 1.5rem);
+    font-weight: 620;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+    overflow-wrap: break-word;
+    color: var(--text);
+  }
+
+  .feature__api {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    color: var(--muted);
+  }
+
+  .feature__body {
+    max-width: 48ch;
+    margin-top: 0.65rem;
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1.68;
+    text-wrap: pretty;
+  }
+
+  @media (max-width: 760px) {
+    .feature-list {
+      grid-template-columns: 1fr;
+    }
+
+    .feature {
+      padding-block: 1.2rem 1.5rem;
+    }
+  }
+</style>

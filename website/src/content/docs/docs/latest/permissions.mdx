@@ -1,0 +1,100 @@
+---
+title: Permissions
+description: Per-session permission decisions for geolocation and notifications, live request handling, and the camera and microphone restrictions.
+---
+
+Permissions are scoped to a session. A decision stored for one session is not
+visible to the default session or to another partition.
+
+Newt.js provides this isolation on top of Gecko's permission store. Gecko's
+`nsIPermissionManager` is profile-global: principals carrying a `userContextId`
+origin attribute still share the same stored rows, so Newt.js partitions
+non-default sessions inside the same store with suffixed keys
+(`geo^userContextId=<id>`), while the default session uses Gecko's native keys.
+
+## Stored decisions
+
+```js
+const { session } = require('@newtjs/newt');
+const sess = session.fromPartition('persist:work');
+
+await sess.permissions.get('https://example.com', 'geolocation');
+// 'granted' | 'denied' | 'prompt'  ('prompt' = no decision stored)
+
+await sess.permissions.set('https://example.com', 'geolocation', 'granted');
+await sess.permissions.set('https://example.com', 'notifications', 'denied');
+await sess.permissions.remove('https://example.com', 'geolocation'); // -> bool
+```
+
+Supported permission names are the Gecko permission-manager keys and their
+web-facing aliases:
+
+- `geo` or `geolocation`
+- `desktop-notification` or `notifications`
+
+Decisions are `'granted'`, `'denied'` or `'prompt'`. Setting `'prompt'` clears
+the stored decision.
+
+Origins must be URLs or origins using `http:`, `https:` or `file:` and are
+reduced to their serialized origin. Anything else is rejected.
+
+## Live requests
+
+Geolocation and notification requests can be handled per session:
+
+```js
+sess.setPermissionRequestHandler(
+  async (info) => {
+    // info: { origin, permission, type, userContextId, partition }
+    // permission is the Gecko key ('geo' | 'desktop-notification')
+    // type is the content-permission type ('geolocation' | 'desktop-notification')
+    return await askMyUi(info.origin, info.type);
+  },
+  { timeoutMs: 30000 },
+);
+```
+
+The handler receives only serializable data, never Gecko objects. Return or
+resolve `true`, `'granted'` or `'allow'` to allow. Anything else, a thrown
+error, a rejection or no answer within `timeoutMs` (default 30000) denies the
+request.
+
+With no handler registered, requests are denied after any stored persistent
+decision has been honored. Answered requests are settled exactly once,
+including when the view is destroyed meanwhile or several requests arrive
+concurrently. Pass `null` to clear the handler.
+
+Denying cancels that single request. It does not store a persistent block, so
+after a notification denial the web permission state may remain `'default'`
+rather than becoming `'denied'`.
+
+## Camera and microphone
+
+Camera and microphone are not supported.
+
+They go through Gecko's WebRTC prompt path, which is not routed through
+`Integration.contentPermission`, builds its principal without
+`originAttributes` so per-session grants would not be honored, and depends on
+browser-package actors and UI that this chrome does not register. Without
+forwarding, `getUserMedia` would pend forever. Newt.js therefore denies every
+media request through Gecko's own `getUserMedia:response:deny` topic (content
+frame script `media-deny.js`). Nothing is granted, and
+`permissions.default.camera` and `permissions.default.microphone` are also
+blocked. `getUserMedia({ video })` and `getUserMedia({ audio })` reject
+promptly with `NotAllowedError`.
+
+The same missing forwarding affects `RTCPeerConnection.createOffer()`, which
+does not resolve. Constructors and data channels can be created, but offer
+creation pends.
+
+Camera and microphone are not accepted by `session.permissions`.
+
+## Autoplay and other permissions
+
+- Autoplay has no per-session prompt in this integration. It is governed
+  globally by the Gecko preference `media.autoplay.default` (`0` = allowed,
+  `1` = blocked, `2` = blocked-all), not per session.
+- Other content-permission types (WebXR, MIDI, serial, storage access and
+  others) delegate to Gecko's default prompts, which cancel in Newt.js's
+  chrome because there is no PopupNotifications surface. They are denied
+  unless a persistent decision allows them first.

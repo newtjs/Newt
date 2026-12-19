@@ -1,0 +1,55 @@
+---
+title: Downloads
+description: Observe downloads profile-wide, track progress and cancel items from Node.js.
+---
+
+Downloads are observed from Gecko's profile-wide public download list. They
+are exposed as one global object and are not per-view or per-session, because
+Gecko does not attribute downloads to a view.
+
+```js
+const { downloads } = require('@newtjs/newt');
+
+downloads.on('started', (item) => {
+  console.log(item.url, item.filename, item.path);
+});
+downloads.on('progress', (item) => {
+  console.log(item.receivedBytes, item.totalBytes, item.percent);
+});
+downloads.on('done', (item) => console.log('saved to', item.path));
+downloads.on('failed', (item) => console.error(item.error));
+downloads.on('cancelled', (item) => {});
+
+await item.cancel(); // resolves true once Gecko has cancelled it
+```
+
+Items carry `url`, `filename`, `path`, `receivedBytes`, `totalBytes`,
+`percent` and `error` as applicable. `totalBytes` and `percent` are `null`
+when Gecko does not report a size.
+
+## Observer behavior
+
+Registering the first listener lazily attaches the observer inside Gecko.
+Before that, downloads behave exactly as they would without Newt.js: default
+destination, no interception. Already-running downloads are reported with a
+`started` event when the observer attaches.
+
+Newt.js only observes downloads. It does not reroute, rename or restart them,
+and downloads are never duplicated. The default destination is Gecko's default
+Downloads directory, `~/Downloads`.
+
+## What is not supported
+
+- There is no pre-start `will-download` interception.
+- There is no pause or resume; Gecko's download core does not offer them.
+- Newt.js only observes downloads that Gecko has registered in the public
+  download list (`DownloadList.add()`). A failure during the helper-app
+  staging phase, which can also show Gecko's native `Downloading <file>.part`
+  alert, never creates a `Download` object and produces no `started` or
+  `failed` event at all.
+- Without any listener, Gecko's default download behavior is unchanged.
+
+## Cancellation
+
+Call `item.cancel()` on the item passed to a download event. It resolves
+`true` once Gecko has cancelled the download.

@@ -1,0 +1,61 @@
+---
+title: Menus and context menus
+description: Build context menus from Gecko right-click events with Menu.buildFromTemplate in Node.js.
+---
+
+Newt.js always captures right-clicks inside web content and emits a
+`context-menu` event with an Electron-style payload. There is no default menu
+and no Firefox menu. `preventDefault()` on `context-menu` has no effect; the
+original Gecko menu is already suppressed in the content process.
+
+Build the menu in Node.js with `Menu.buildFromTemplate()`:
+
+```js
+const { Menu, clipboard } = require('@newtjs/newt');
+
+wc.on('context-menu', (event, params) => {
+  const menu = Menu.buildFromTemplate([
+    { label: 'Back', enabled: wc.canGoBack(), click: () => wc.goBack() },
+    {
+      label: 'Copy selection',
+      enabled: !!params.selectionText,
+      click: () => clipboard.writeText(params.selectionText),
+    },
+    { type: 'separator' },
+    { label: 'Reload', click: () => wc.reload() },
+  ]);
+
+  menu.popup({
+    window: win,
+    screenX: params.screenX,
+    screenY: params.screenY,
+  });
+});
+```
+
+## ContextMenuParams
+
+The `params` object includes:
+
+- Coordinates and source: `x`, `y`, `screenX`, `screenY`, `menuSourceType`,
+  `pageURL`, `frameURL`, `frameId`, `isTopLevelFrame`, `frameCharset`,
+  `target`.
+- Link and media information: `linkURL`, `linkText`, `linkProtocol`, `srcURL`,
+  `mediaType`, `hasImageContents`, `mediaFlags`, `suggestedFilename`,
+  `referrerPolicy`.
+- Selection and editable content: `titleText`, `altText`, `selectionText`,
+  `isEditable`, `formControlType`, `editFlags`.
+
+`screenX` and `screenY` are absolute CSS pixels. Do not add view bounds when
+calling `popup()`.
+
+## Menu and MenuItem
+
+`Menu` supports `MenuItem` types `normal`, `separator`, `checkbox`, `radio` and
+`submenu`. Menu lifecycle events are `popup`, `closePopup`, `menu-will-show`
+and `menu-will-close`.
+
+Menu options such as `role`, `accelerator` and `icon` are rejected.
+
+The XUL context menu is Gecko-rendered (GTK-themed on Linux) and is not
+guaranteed to match Electron's menus visually.

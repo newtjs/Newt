@@ -1,0 +1,74 @@
+---
+title: Why Newt.js?
+description: "The design reasons behind Newt.js: app-owned chrome, Node.js logic outside the renderer, explicit APIs and a pinned runtime."
+---
+
+Newt.js is not a browser. It is a framework for building a desktop
+application with web rendering and native integration. The interface belongs
+to the application, and every boundary between Node.js, the native host and
+web content is deliberate.
+
+## Your interface, your rules
+
+Newt.js does not draw tabs, an address bar, a bookmarks bar or navigation
+controls. The app page loaded by `BrowserWindow` is plain HTML, CSS and
+JavaScript, so the chrome can follow the needs of the application instead of
+a browser layout. Tabs, toolbars, a download list or a permission prompt are
+whatever you build.
+
+## Web technologies for the interface
+
+Rendering runs on Gecko. Web content is hosted in a `WebContentsView` layered
+over the window's app page. Each view has its own Gecko session history,
+navigation state, zoom level and load events, reached from Node.js through
+`view.webContents`.
+
+## Node.js for application logic
+
+Application logic runs in a Node.js main process. The window lifecycle,
+views, sessions, menus, permissions and downloads are controlled with the
+Newt.js API from `main.js`. A separate native C++ host owns the window, view
+embedding and Gecko integration, and Node.js talks to it over an
+authenticated Unix-domain socket.
+
+## Explicit communication
+
+Pages do not receive unrestricted Node.js access. The app page can call only
+the keys a preload script exposes with `contextBridge`, and the content of a
+`WebContentsView` receives no preload API at all. Node.js objects do not cross
+into web content; only serializable plain values and proxied functions do.
+
+This makes the API surface of a page something you define, not something the
+runtime leaks by default.
+
+## A pinned runtime
+
+Every Newt.js release uses a specific Gecko runtime. Newt.js pins one runtime
+per release, and `application.ini` rejects mismatched versions. Gecko is
+maintained and distributed separately in
+[Newt-Runtime](https://github.com/newtjs/Newt-Runtime).
+
+Built applications include their own Node.js and Gecko runtime in
+`dist/<app>/`. They do not depend on whichever Gecko happens to be installed
+on the machine.
+
+## Scope and tradeoffs
+
+Newt.js is deliberately narrow:
+
+- It supports Linux x64 only. Windows and macOS backends are pending.
+- It supports one `BrowserWindow` per process; creating a second one throws.
+- It provides no built-in browser features such as tabs, bookmarks,
+  persistent history, autocomplete, content blockers, sync or permission
+  dialogs.
+- Camera and microphone access is denied, and only geolocation and
+  notification permissions have session-level handling.
+
+These limits keep the runtime small and predictable. See
+[Limitations](../limitations/) for the complete reference.
+
+## Next
+
+- Start with [getting started](../getting-started/).
+- See how the pieces communicate in [Architecture](../architecture/).
+- Read the [API overview](../api/).

@@ -1,0 +1,107 @@
+---
+import { docs } from '../../lib/site';
+---
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="hero__inner container">
+    <div class="hero__lead">
+      <h1 class="hero__title" id="hero-title">
+        Your desktop.<br />
+        Your interface.
+      </h1>
+
+      <p class="hero__tagline">Powered by Gecko and Node.js.</p>
+    </div>
+
+    <div class="hero__aside">
+      <p class="hero__desc">
+        Newt.js supplies the window, web views and messaging boundaries. You design the interface and
+        decide what your pages can reach.
+      </p>
+
+      <div class="hero__actions">
+        <a class="btn btn--primary" href={docs.gettingStarted}>Get Started</a>
+        <a class="btn btn--secondary" href={docs.why}>Why Newt.js?</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .hero {
+    padding-block: clamp(4.5rem, 9vw, 7.5rem) clamp(3.5rem, 7vw, 5.75rem);
+  }
+
+  .hero__inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(19rem, 0.55fr);
+    align-items: end;
+    gap: clamp(2.5rem, 6vw, 5.5rem);
+  }
+
+  .hero__title {
+    min-width: 0;
+    font-family: var(--font-display);
+    font-size: clamp(2.6rem, 8.8vw, 6rem);
+    font-weight: 680;
+    letter-spacing: -0.04em;
+    line-height: 0.94;
+    overflow-wrap: break-word;
+    text-wrap: balance;
+    color: var(--text);
+  }
+
+  .hero__tagline {
+    margin-top: 1.35rem;
+    font-family: var(--font-display);
+    font-size: clamp(1.05rem, 1.7vw, 1.32rem);
+    font-weight: 520;
+    letter-spacing: -0.01em;
+    line-height: 1.35;
+    color: var(--text-soft);
+  }
+
+  .hero__aside {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    min-width: 0;
+    padding-bottom: 0.25rem;
+  }
+
+  .hero__desc {
+    max-width: 42ch;
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1.72;
+    text-wrap: pretty;
+  }
+
+  .hero__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  @media (max-width: 900px) {
+    .hero__inner {
+      grid-template-columns: 1fr;
+      align-items: start;
+      gap: 2.25rem;
+    }
+
+    .hero__aside {
+      max-width: 46ch;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .hero__actions {
+      width: 100%;
+    }
+
+    .hero__actions .btn {
+      flex: 1 1 190px;
+    }
+  }
+</style>

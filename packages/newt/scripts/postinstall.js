@@ -126,6 +126,7 @@ function validateRuntime(root) {
     'bin/newt',
     'app/application.ini',
     'packages/newt/index.js',
+    'packages/@newtjs/newt/index.js',
     'vendor/newt-runtime/bin/firefox',
     'vendor/newt-runtime/bin/node',
     'vendor/newt-runtime/bin/libxul.so'
@@ -212,14 +213,18 @@ function installCoreAndShell() {
 
   const apiTarget = path.join(runtimeDir, 'packages', 'newt');
   fs.mkdirSync(apiTarget, { recursive: true });
-  for (const name of ['index.js', 'index.d.ts', 'package.json',
+  // Wrapper: re-export @newtjs/newt so require('newt') and require('@newtjs/newt') share the same module instance
+  fs.writeFileSync(
+    path.join(apiTarget, 'index.js'),
+    "// Wrapper: re-export @newtjs/newt so require('newt') and require('@newtjs/newt') resolve to the same instance\nmodule.exports = require('@newtjs/newt');\n"
+  );
+  for (const name of ['index.d.ts', 'package.json',
                       'runtime.json', 'LICENSE', 'NOTICE', 'GUIDE.md']) {
     const source = path.join(packageRoot, name);
     if (fs.existsSync(source)) {
       fs.copyFileSync(source, path.join(apiTarget, name));
     }
   }
-
 
 
   const scopedDir = path.join(runtimeDir, 'packages', '@newtjs', 'newt');

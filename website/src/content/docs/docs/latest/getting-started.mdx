@@ -1,0 +1,116 @@
+---
+title: Getting started
+description: Install @newtjs/newt, scaffold a project, run it in development and build a self-contained Linux application.
+---
+
+import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+This guide takes an empty directory to a running Newt.js application on Linux
+x64.
+
+## Requirements
+
+- Linux x64.
+- Node.js and npm to install the package and run the `newt` CLI. Built
+  applications are self-contained and ship their own Node.js and Gecko
+  runtime, so end users do not need Node.js installed.
+- The Linux system libraries listed in the
+  [installation guide](../installation/#required-system-libraries).
+
+<Aside type="caution" title="Linux x64 only">
+Newt.js supports Linux x64. Windows and macOS are not supported, and the
+package is not dependency-free: Gecko needs the system libraries listed in the
+installation reference.
+</Aside>
+
+## Create a project
+
+```bash
+mkdir -p "my app" && cd "my app"
+npm init -y
+npm install @newtjs/newt
+npx newt init .
+```
+
+`newt init .` adds `main.js`, `preload.js` and `src/`. Updates `package.json` with scripts and metadata.
+
+In generated apps, both `require('newt')` and `require('@newtjs/newt')`
+resolve to the same module instance. The `newt` name is a supported alias;
+`@newtjs/newt` is the canonical package name. Use either import style
+consistently within an application.
+
+## Write the main process
+
+The main process runs in Node.js and drives the window and views:
+
+```js
+const { app, BrowserWindow, WebContentsView } = require('@newtjs/newt');
+
+app.whenReady().then(() => {
+  const win = new BrowserWindow({
+    title: 'My browser',
+    width: 1100,
+    height: 820,
+    preload: 'preload.js',
+  });
+  win.loadFile('src/index.html');
+
+  const view = new WebContentsView();
+  view.setBounds({ x: 0, y: 76, width: 1100, height: 744 });
+  win.contentView.addChildView(view);
+  view.webContents.loadURL('https://example.com');
+});
+```
+
+`BrowserWindow` loads the app page, which draws your chrome. Web content lives
+in a `WebContentsView`, not in the window itself. See
+[BrowserWindow](../browser-window/) and [View and WebContentsView](../views/)
+for the full surface.
+
+The generated `preload.js` runs before the app page and exposes a controlled
+API with `contextBridge`. Only keys you explicitly expose become visible to
+the app page, and the content of a `WebContentsView` does not receive that
+API. See [Preload and contextBridge](../preload-context-bridge/) and
+[IPC](../ipc/).
+
+## Run in development
+
+```bash
+npx newt .
+```
+
+## Build the application
+
+```bash
+npx newt build .
+./dist/<app>/<app>
+```
+
+The build output is a self-contained application in `dist/<app>/`. It ships
+its own Node.js and pinned Gecko runtime, so it does not depend on a separate
+system engine.
+
+## Next steps
+
+<CardGrid>
+  <LinkCard
+    title="Installation"
+    description="System libraries, runtime layout, environment variables and data locations."
+    href="../installation/"
+  />
+  <LinkCard
+    title="WebContents"
+    description="Navigation, history, page events, zoom, find in page and script execution."
+    href="../web-contents/"
+  />
+  <LinkCard
+    title="Sessions"
+    description="Partition cookies and storage with persist: and temp: sessions."
+    href="../sessions/"
+  />
+  <LinkCard
+    title="Downloads"
+    description="Observe downloads profile-wide and cancel them from Node.js."
+    href="../downloads/"
+  />
+</CardGrid>

@@ -80,7 +80,7 @@ npm install @newtjs/newt@1.0.0
 npx newt init .
 ```
 
-Both `require('newt')` and `require('@newtjs/newt')` resolve in generated apps, but they load separate module instances. Choose one import style and use it consistently throughout an application, especially if you rely on shared module state or singletons.
+Both `require('newt')` and `require('@newtjs/newt')` resolve in generated apps and point to the same module instance. The `newt` name is a supported alias; `@newtjs/newt` is the canonical package name. Use either import style consistently within an application.
 
 ### Run in development
 

@@ -38,7 +38,7 @@ The package installs its runtime and downloads the pinned Gecko runtime
 ## Quick start
 
 ```bash
-npx newt init .      # creates package.json, main.js, preload.js, src/
+npx newt init .      # adds main.js, preload.js, src/; updates package.json
 npx newt .           # run in development
 npx newt build .     # creates dist/<app>/
 ./dist/<app>/<app>   # run the self-contained application
@@ -47,7 +47,7 @@ npx newt build .     # creates dist/<app>/
 A minimal main process using `BrowserWindow` and `WebContentsView`:
 
 ```js
-const { app, BrowserWindow, WebContentsView } = require('newt');
+const { app, BrowserWindow, WebContentsView } = require('@newtjs/newt');
 
 app.whenReady().then(() => {
   const win = new BrowserWindow({
@@ -66,9 +66,9 @@ app.whenReady().then(() => {
 ```
 
 Both `require('newt')` and `require('@newtjs/newt')` resolve in generated
-apps, but they load separate module instances. Choose one import style and
-use it consistently throughout an application, especially if you rely on
-shared module state or singletons. Application configuration lives in
+apps and point to the same module instance. The `newt` name is a supported
+alias; `@newtjs/newt` is the canonical package name. Use either import style
+consistently within an application. Application configuration lives in
 `package.json` under the `newt` key.
 
 ## Documentation

@@ -1,0 +1,19 @@
+---
+import logo from '../assets/logo.png';
+
+interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+---
+
+<img
+  class={className}
+  src={logo.src}
+  width={logo.width}
+  height={logo.height}
+  alt=""
+  aria-hidden="true"
+  decoding="async"
+/>

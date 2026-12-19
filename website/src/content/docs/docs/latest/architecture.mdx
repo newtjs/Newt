@@ -1,0 +1,103 @@
+---
+title: Architecture
+description: How Node.js, the native C++ host, Gecko, the app page and WebContentsView fit together in Newt.js.
+---
+
+Newt.js separates application logic, the native host and web rendering. Each
+part has a narrow job, and the boundaries between them are explicit.
+
+## Components
+
+| Component | Responsibility |
+| --- | --- |
+| Node.js main process | Runs `main.js`, application logic and the Newt.js API. |
+| Newt.js API | `app`, `BrowserWindow`, views, sessions, downloads, menus, permissions, preload and IPC modules. |
+| Native host (C++) | Launcher, window infrastructure, view embedding and Gecko integration. |
+| Gecko | Renders the app page and the documents inside `WebContentsView`. |
+| App page | The HTML document loaded by `BrowserWindow`; owns your chrome and may use a preload script. |
+| Preload and `contextBridge` | Expose only named, serializable functions and values to the app page. |
+| `WebContentsView` | A child view that hosts web content, controlled through `webContents`. |
+
+## Process and window model
+
+Node.js runs the main process and calls into the Newt.js API. The native host
+is a C++ launcher with its own window and Gecko integration. Newt.js
+supports a single `BrowserWindow` per process; creating a second one throws.
+
+`BrowserWindow` is only the host window. It loads the app page with
+`loadFile` or `loadURL` and exposes `contentView` for child views. It has no
+`webContents` property. Web content lives in a `WebContentsView`, which
+extends `View` and exposes its own `webContents`.
+
+## IPC transport
+
+Node.js and the native host communicate over a Unix-domain socket using
+newline-delimited JSON with token authentication. Text is UTF-8 end to end.
+
+The app page has a second, separate channel:
+
+- Requests from the app page go through `ipcRenderer.invoke()` to a handler
+  registered with `ipcMain.handle()` in Node.js.
+- Notifications from Node.js go through `BrowserWindow.sendToRenderer()` to
+  listeners registered with `ipcRenderer.on()` or `ipcRenderer.once()`.
+- There is no fire-and-forget renderer-to-Node channel. Use `invoke` and
+  `handle` for requests, and `sendToRenderer` for notifications.
+- `WebContents` has no `send()` method. Pages in a `WebContentsView` receive no
+  IPC from Newt.js.
+
+See [Preload and contextBridge](../preload-context-bridge/) and
+[IPC](../ipc/) for the page-facing side.
+
+## Document boundaries
+
+```text
+Node.js main process
+  |
+  | Newt.js API over authenticated Unix-domain socket (JSON lines)
+  v
+Native C++ host + Gecko
+  |
+  +-- BrowserWindow app page
+  |     HTML / CSS / JavaScript
+  |     preload.js -> contextBridge -> window.api
+  |
+  +-- WebContentsView
+        Gecko-rendered web document
+        no preload API, no Node.js objects
+```
+
+The app page and the web documents inside child views are isolated from each
+other. The app page sees only the keys exposed by `contextBridge`, and no Node
+object crosses into web content. In `executeJavaScript`, the page context has
+no `require`, `process` or other Node or Chrome objects.
+
+## Lifecycle
+
+`app.whenReady()` starts the application lifecycle. `quit()` is idempotent:
+the launcher closes Gecko first and then terminates Node.js, so orphan
+processes are not left behind whether `quit()` is called before or after
+creating a window.
+
+`BrowserWindow` emits `resize`, `focus` and `closed`. The window's `closed`
+event fires once when the window closes, before the app-level `closed` and
+`window-all-closed` events. App-level events also include `before-quit`
+(emitted once by `quit()`) and `ready-to-show`.
+
+## View lifecycle
+
+Views are created lazily when attached and follow an ACK-aware lifecycle:
+`new` to `creating` to `created` to `destroying` to `destroyed`. Views can be
+detached and reattached, and `destroy()` is idempotent. See
+[View and WebContentsView](../views/).
+
+## Storage boundaries
+
+A `Session` is a Gecko origin-attributes partition inside the app profile,
+not a separate Gecko profile. Cookies, `localStorage`, IndexedDB and cache are
+isolated per partition. Session ids and permission decisions are stored in
+`userData` and the app profile as described in [Sessions](../sessions/) and
+[Permissions](../permissions/).
+
+Downloads are profile-wide in Gecko. Newt.js exposes them as one global
+`downloads` object, not per view or per session. See
+[Downloads](../downloads/).

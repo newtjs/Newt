@@ -1,0 +1,98 @@
+---
+title: Limitations
+description: Known limits and unsupported features in Newt.js.
+---
+
+This page collects the limits documented across the Newt.js guide. Each
+section links to the relevant reference page.
+
+## Platform and packaging
+
+- Newt.js supports Linux x64 only. Windows and macOS backends are pending. The
+  launcher and IPC use POSIX facilities, and the context menu is Gecko-rendered
+  (GTK-themed on Linux), so it is not guaranteed to match Electron's menus
+  visually.
+- The bundled Gecko runtime is pinned; `application.ini` rejects mismatched
+  versions.
+- Newt.js is not dependency-free. The bundled Gecko runtime needs glibc,
+  GTK 3, `libdbus-1`, ALSA, ATK/AT-SPI, cairo and pango, X11/XCB,
+  `libxkbcommon`, `libxrandr` and Wayland client libraries. GTK and these
+  system libraries are not bundled.
+- Newt.js supports one `BrowserWindow` per process. Creating a second one
+  throws.
+- `BrowserWindow` has no `webContents` property. Web content lives in a
+  `WebContentsView`.
+
+## Application features
+
+Newt.js does not provide tabs, address bars, bookmarks, persistent history,
+autocomplete, download lists, permission dialogs, content blockers, sync or
+browser-window styling. These are application responsibilities.
+
+## Web content and messaging
+
+- The content of a `WebContentsView` receives no preload API.
+- `WebContents` has no `send()` method, and web pages receive no IPC.
+- There is no fire-and-forget renderer-to-Node channel. Use
+  `ipcRenderer.invoke` with `ipcMain.handle` for requests and
+  `BrowserWindow.sendToRenderer` for notifications.
+- Page callbacks cannot cross the `contextBridge` proxy; only plain values and
+  proxied functions do. Use a promise-returning queue for subscriptions.
+- `preventDefault()` on `context-menu` has no effect; the Gecko menu is already
+  suppressed.
+- Menu options `role`, `accelerator` and `icon` are rejected.
+- `navigationHistory.clear()` is not implemented, and view history is not
+  persisted across sessions.
+- In `executeJavaScript`, results must be serializable plain values.
+  Functions, `undefined` and DOM nodes resolve as `null`. Calls reject when
+  the view navigates or is destroyed while a call is in flight.
+- `findInPage` reports only whether a match was found. There is no total match
+  count.
+- HTTP errors such as 404 are successful loads, not load failures.
+
+## Sessions and data
+
+- A `Session` is an origin-attributes partition inside one app profile, not a
+  separate Gecko profile.
+- A view's session is fixed at creation.
+- `temp:` partitions have a temporary identity only. Their data is not
+  physically erased when the app exits and may remain in the profile. Do not
+  treat them as private or ephemeral storage.
+- There is no `flushStore`; Gecko persists cookies itself.
+- `userData` is `~/.newt/<app-directory-name>`.
+
+## Downloads
+
+- Downloads are observed profile-wide through one global `downloads` object;
+  they are not per-view or per-session.
+- There is no pre-start `will-download` interception and no pause or resume.
+- Newt.js only observes, and does not reroute, rename or restart downloads.
+- `totalBytes` and `percent` are `null` when Gecko does not report a size.
+- Failures before Gecko registers the download in `DownloadList.add()`, such
+  as helper-app staging failures, produce no `started` or `failed` event. The
+  same staging phase can show Gecko's native `Downloading <file>.part` alert.
+
+## Permissions
+
+- Only geolocation and notifications have session-level stored decisions and
+  live request handlers.
+- Camera and microphone are not supported and are always denied. Media
+  requests reject promptly with `NotAllowedError`.
+- `RTCPeerConnection.createOffer()` does not resolve. Constructors and data
+  channels can be created, but offer creation pends.
+- Autoplay has no per-session prompt. It is governed globally by Gecko's
+  `media.autoplay.default` preference (`0` = allowed, `1` = blocked,
+  `2` = blocked-all).
+- Other content-permission types delegate to Gecko's default prompts, which
+  cancel in Newt.js's chrome because there is no PopupNotifications surface.
+  They are denied unless a persistent decision allows them first.
+- Denying a live request does not store a persistent block. After a
+  notification denial, the web permission state may remain `'default'` rather
+  than `'denied'`.
+- Camera and microphone are not accepted by `session.permissions`.
+
+## Optional integrations
+
+`clipboard`, `shell` and `dialog` are Linux convenience modules. Windows and
+macOS backends are pending. The `dialog` module uses `zenity`, and `shell` uses
+`xdg-open`.

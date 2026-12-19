@@ -1,0 +1,112 @@
+---
+title: WebContents
+description: Navigation, history, page info, events, zoom, find in page, CSS insertion and script execution for a WebContentsView.
+---
+
+Each `WebContentsView` exposes a `WebContents` object as `view.webContents`.
+It controls navigation, page information and page-level actions for that view.
+Each view has its own Gecko session history, which is not persisted across
+sessions.
+
+## Navigation and history
+
+```js
+const wc = view.webContents;
+
+await wc.loadURL('https://example.com');
+await wc.loadFile('local.html'); // relative to the app directory
+await wc.goBack();
+await wc.goForward();
+await wc.goToIndex(0);
+await wc.goToOffset(-1);
+
+wc.canGoBack();
+wc.canGoForward();
+wc.canGoToOffset(1);
+
+await wc.reload();
+await wc.reloadIgnoringCache();
+wc.stop();
+
+wc.navigationHistory.getAllEntries(); // [{ url, title }, ...]
+wc.navigationHistory.getActiveIndex(); // 0-based, -1 if none
+```
+
+`navigationHistory.clear()` is not implemented yet.
+
+## Page information
+
+- `getURL()` and `getTitle()`
+- `setUserAgent(userAgent)`
+- `focus()` moves keyboard focus to this view's content; other views are
+  unaffected.
+- `page-favicon-updated` delivers the favicon URLs declared by the current
+  document, once per distinct URL per load. Pages without an icon emit nothing.
+
+## Events
+
+```js
+wc.on('did-start-loading', () => {});
+wc.on('did-finish-load', () => {});
+wc.on('did-stop-loading', () => {});
+wc.on('did-fail-load', (event, params) => {});
+wc.on('did-navigate', (event, url) => {});
+wc.on('did-navigate-in-page', (event, url, isMainFrame) => {});
+wc.on('page-title-updated', (event, title) => {});
+wc.on('page-favicon-updated', (event, favicons) => {});
+wc.on('context-menu', (event, params) => {});
+```
+
+Load event rules:
+
+- `did-finish-load` fires only when the main document loads successfully.
+- Every load cycle ends with exactly one `did-stop-loading`, after either
+  `did-finish-load` or `did-fail-load`.
+- On failure, `did-fail-load` receives
+  `{ errorCode, errorDescription, validatedURL, isMainFrame }`. The error code
+  is a Gecko nsresult and its name when available; both `errorCode` and
+  `errorDescription` are `null` for error-page failures such as an immediate
+  connection refusal, and `validatedURL` is the failed URL otherwise.
+- HTTP errors such as 404 are successful loads, not failures.
+- Same-document URL changes (hash changes, `history.pushState` or
+  `replaceState`, SPA back and forward) emit `did-navigate-in-page` instead of
+  `did-navigate`.
+- `preventDefault()` on the `context-menu` event has no effect. The original
+  Gecko menu is already suppressed in the content process. See
+  [Menus and context menus](../menus/) for building your own menu.
+
+## Messaging
+
+`WebContents` has no `send()` method, and web pages receive no IPC. Messages
+between Node.js and the app renderer go through
+`BrowserWindow.sendToRenderer()` and `ipcRenderer.invoke()` from the preload
+script. See [IPC](../ipc/).
+
+## Page control
+
+```js
+await wc.executeJavaScript('document.title'); // serialized result
+await wc.executeJavaScript('returningAPromise()'); // promises are awaited
+
+wc.getZoomFactor(); // 1.0 = 100%
+await wc.setZoomFactor(1.5); // per-view, survives navigation
+
+const key = await wc.insertCSS('h1 { color: red }');
+await wc.removeCSS(key); // -> boolean
+
+const { found } = await wc.findInPage('error', { caseSensitive: false });
+await wc.stopFindInPage();
+```
+
+`executeJavaScript` runs in the page context. No `require`, `process` or other
+Node or Chrome objects are exposed. It rejects with the page error when the
+code throws. Results must be serializable plain values; functions, `undefined`
+and DOM nodes resolve as `null`. If the view navigates or is destroyed while a
+call is in flight, the promise rejects instead of hanging.
+
+Zoom is per view and is reapplied after each navigation of that view. Inserted
+styles belong to the current document only: navigating to another document
+drops them, while zoom is kept after navigation. `findInPage` uses Gecko
+in-page find and reports only whether a match was found. Gecko does not expose
+a total match count, and Newt.js does not invent one. `stopFindInPage()` ends
+the find session.

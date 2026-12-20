@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake libgtk-3-dev
+        run: sudo apt-get update && sudo apt-get install -y cmake libgtk-3-dev binutils
 
       - name: Download Newt runtime
         run: |
@@ -40,6 +40,21 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release
+
+      - name: Verify glibc floor
+        run: |
+          max_glibc=$(objdump -T build/newt | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          max_glibcxx=$(objdump -T build/newt | grep -o 'GLIBCXX_[0-9.]*' | sort -uV | tail -1)
+          echo "Launcher max GLIBC:   $max_glibc"
+          echo "Launcher max GLIBCXX: $max_glibcxx"
+          if [ "$(printf '%s\n' "GLIBC_2.35" "$max_glibc" | sort -V | tail -1)" != "GLIBC_2.35" ]; then
+            echo "ERROR: launcher requires $max_glibc, expected <= GLIBC_2.35 (ubuntu-22.04 baseline)"
+            exit 1
+          fi
+          if [ "$(printf '%s\n' "GLIBCXX_3.4.30" "$max_glibcxx" | sort -V | tail -1)" != "GLIBCXX_3.4.30" ]; then
+            echo "ERROR: launcher requires $max_glibcxx, expected <= GLIBCXX_3.4.30"
+            exit 1
+          fi
 
       - name: Package release artifact
         run: |

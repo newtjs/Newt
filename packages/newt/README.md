@@ -8,12 +8,12 @@ and native integration for web views while you build the application chrome
 - Website: https://newt.js.org
 - Repository: https://github.com/newtjs/Newt
 - Runtime: https://github.com/newtjs/Newt-Runtime
-- Package: `@newtjs/newt@1.0.1`
+- Package: `@newtjs/newt@1.0.2`
 - Full API guide: [GUIDE.md](GUIDE.md)
 
 ## Requirements
 
-- Linux x64.
+- Linux x64 with glibc >= 2.35 (Ubuntu 22.04+, Debian 12+, Fedora 36+, RHEL 9+).
 - Node.js 22.24.0 or newer and npm to install the package and run the
   `newt` CLI (verified with Node.js 22.24.0 and 24.22.1). Built applications
   are self-contained and ship their own Node.js and Gecko runtime.
@@ -30,7 +30,7 @@ and native integration for web views while you build the application chrome
 ```bash
 mkdir -p "my app" && cd "my app"
 npm init -y
-npm install @newtjs/newt@1.0.1
+npm install @newtjs/newt@1.0.2
 ```
 
 The package installs its runtime and downloads the pinned Gecko runtime

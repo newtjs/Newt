@@ -15,9 +15,31 @@
 #include <vector>
 #include <algorithm>
 
+#ifndef NEWT_VERSION
+#define NEWT_VERSION "dev"
+#endif
+
 namespace fs = std::filesystem;
 
 namespace newt_cli {
+
+inline void PrintVersion() {
+    std::cout << NEWT_VERSION << std::endl;
+}
+
+inline void PrintHelp() {
+    std::cout
+        << "Newt.js " << NEWT_VERSION << " - desktop applications with Gecko + Node.js\n"
+        << "\n"
+        << "Usage:\n"
+        << "  newt --version             Print version\n"
+        << "  newt --help                Print this message\n"
+        << "  newt <path>                Run the app in <path> (defaults to '.')\n"
+        << "  newt init [path]           Initialize a Newt.js project\n"
+        << "  newt build [path]          Build a distributable app\n"
+        << "\n"
+        << "Docs: https://newt.js.org\n";
+}
 
 inline std::string ReadFile(const fs::path& path);
 

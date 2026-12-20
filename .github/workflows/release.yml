@@ -38,7 +38,13 @@ jobs:
 
       - name: Build native binary
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(node -p "require('./packages/newt/package.json').version")"
+          fi
+          echo "Building Newt.js $VERSION"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DNEWT_VERSION="$VERSION"
           cmake --build build --config Release
 
       - name: Verify glibc floor

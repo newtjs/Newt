@@ -98,7 +98,7 @@ check('app and packaged app enable the default download directory', () => {
 let packed;
 check('npm pack --dry-run manifest', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
-  assert.equal(manifest.version, '1.0.1');
+  assert.equal(manifest.version, '1.0.2');
   assert.equal(manifest.homepage, 'https://newt.js.org');
   assert.equal(manifest.publishConfig && manifest.publishConfig.access, 'public');
   assert.equal(manifest.repository && manifest.repository.type, 'git');
@@ -108,7 +108,7 @@ check('npm pack --dry-run manifest', () => {
   const result = must('npm', ['pack', '--dry-run', '--json'], { cwd: PKG }, 'npm pack --dry-run');
   packed = JSON.parse(result.stdout)[0];
   assert.equal(packed.name, '@newtjs/newt');
-  assert.equal(packed.version, '1.0.1');
+  assert.equal(packed.version, '1.0.2');
   const files = packed.files.map((f) => f.path);
   for (const required of [
     'bin/cli.js', 'bin/newt-linux-x64', 'scripts/postinstall.js',
@@ -216,6 +216,67 @@ check('clean npm install from tarball', () => {
     env: { NEWT_RUNTIME_DIR: runtimeRoot, npm_config_offline: 'true' }
   }, 'npm install');
   assert.ok(fs.existsSync(path.join(installDir, 'node_modules', '@newtjs', 'newt', 'index.js')));
+});
+
+check('newt --version, --help and no-argument help', () => {
+  const bin = path.join(installDir, 'node_modules', '.bin', 'newt');
+  const env = { NEWT_RUNTIME_DIR: runtimeRoot };
+  const version = must(bin, ['--version'], { cwd: installDir, skip: false, env }, '--version');
+  assert.equal(version.stdout.trim(), '1.0.2');
+  const help = must(bin, ['--help'], { cwd: installDir, skip: false, env }, '--help');
+  assert.match(help.output, /Usage:/);
+  assert.ok(help.output.includes('newt init [path]'), help.output);
+  const noArgs = must(bin, [], { cwd: installDir, skip: false, env }, 'no-arg help');
+  assert.match(noArgs.output, /Usage:/);
+});
+
+check('newt init merges an existing package.json', () => {
+  const mergeDir = path.join(TMP, 'merge app');
+  fs.mkdirSync(mergeDir, { recursive: true });
+  fs.writeFileSync(path.join(mergeDir, 'package.json'), JSON.stringify({
+    name: 'keep-me', version: '9.9.9', license: 'MIT',
+    description: 'kept', dependencies: { 'left-pad': '^1.3.0' }
+  }, null, 2) + '\n');
+  must(path.join(installDir, 'node_modules', '.bin', 'newt'), ['init', mergeDir], {
+    cwd: installDir, skip: false,
+    env: { NEWT_RUNTIME_DIR: runtimeRoot }
+  }, 'newt init merge');
+  const pkg = JSON.parse(fs.readFileSync(path.join(mergeDir, 'package.json'), 'utf8'));
+  assert.equal(pkg.name, 'keep-me');
+  assert.equal(pkg.version, '9.9.9');
+  assert.equal(pkg.license, 'MIT');
+  assert.equal(pkg.description, 'kept');
+  assert.deepEqual(pkg.dependencies, { 'left-pad': '^1.3.0' });
+  assert.equal(pkg.main, 'main.js');
+  assert.equal(pkg.scripts.start, 'newt .');
+  assert.equal(pkg.newt.width, 1000);
+  assert.equal(pkg.newt.entry, 'src/index.html');
+  assert.ok(fs.existsSync(path.join(mergeDir, 'main.js')));
+});
+
+check('cli self-heal validates the full runtime', () => {
+  const brokenRoot = path.join(TMP, 'broken-runtime');
+  for (const rel of [
+    'bin/newt', 'app/application.ini', 'packages/newt/index.js',
+    'packages/@newtjs/newt/index.js',
+    'vendor/newt-runtime/bin/firefox', 'vendor/newt-runtime/bin/node',
+    'vendor/newt-runtime/bin/libxul.so'
+  ]) {
+    const file = path.join(brokenRoot, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'stub');
+  }
+  fs.chmodSync(path.join(brokenRoot, 'bin', 'newt'), 0o755);
+  fs.rmSync(path.join(brokenRoot, 'vendor', 'newt-runtime', 'bin', 'firefox'));
+  const badArchive = path.join(TMP, 'broken-gecko.tar.gz');
+  fs.writeFileSync(badArchive, 'not a gecko archive');
+  const result = run(path.join(installDir, 'node_modules', '.bin', 'newt'), ['.'], {
+    cwd: installDir, skip: false,
+    env: { NEWT_RUNTIME_DIR: brokenRoot, NEWT_GECKO_ARCHIVE: badArchive }
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /SHA256 mismatch/, result.output.slice(-500));
+  assert.ok(!/runtime is missing/.test(result.output), result.output.slice(-500));
 });
 
 check('newt init in a path with spaces', () => {

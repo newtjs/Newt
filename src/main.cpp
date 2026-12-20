@@ -289,6 +289,22 @@ int main(int argc, char* argv[]) {
 
     const fs::path repoRoot = fs::weakly_canonical(fs::path(exePath) / "..");
     fs::path shellAppDir = repoRoot / "app";
+    const fs::path packagedApp = fs::path(exePath) / "resources" / "app";
+
+    if (argc > 1) {
+        const std::string firstArg = argv[1];
+        if (firstArg == "--version" || firstArg == "-v") {
+            newt_cli::PrintVersion();
+            return 0;
+        }
+        if (firstArg == "--help" || firstArg == "-h") {
+            newt_cli::PrintHelp();
+            return 0;
+        }
+    } else if (!fs::exists(packagedApp)) {
+        newt_cli::PrintHelp();
+        return 0;
+    }
 
     if (newt_cli::HandleInit(argc, argv, shellAppDir)) return 0;
     if (newt_cli::HandleBuild(argc, argv, fs::path(exePath) / "newt", repoRoot)) return 0;
@@ -301,11 +317,8 @@ int main(int argc, char* argv[]) {
     fs::path requestedPath;
     if (argc > 1) {
         requestedPath = fs::path(argv[1]);
-    } else {
-        
-
-        const fs::path packaged = fs::path(exePath) / "resources" / "app";
-        if (fs::exists(packaged)) requestedPath = packaged;
+    } else if (fs::exists(packagedApp)) {
+        requestedPath = packagedApp;
     }
 
     if (!requestedPath.empty()) {

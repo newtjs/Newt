@@ -121,20 +121,29 @@ function validateGecko(dir) {
   });
 }
 
-function validateRuntime(root) {
-  const needed = [
-    'bin/newt',
-    'app/application.ini',
-    'packages/newt/index.js',
-    'packages/@newtjs/newt/index.js',
-    'vendor/newt-runtime/bin/firefox',
-    'vendor/newt-runtime/bin/node',
-    'vendor/newt-runtime/bin/libxul.so'
-  ];
-  const missing = needed.filter((name) => {
+const RUNTIME_FILES = [
+  'bin/newt',
+  'app/application.ini',
+  'packages/newt/index.js',
+  'packages/@newtjs/newt/index.js',
+  'vendor/newt-runtime/bin/firefox',
+  'vendor/newt-runtime/bin/node',
+  'vendor/newt-runtime/bin/libxul.so'
+];
+
+function missingRuntimeFiles(root) {
+  return RUNTIME_FILES.filter((name) => {
     const file = path.join(root, name);
     try { return !fs.statSync(file).isFile(); } catch (e) { return true; }
   });
+}
+
+function isRuntimeComplete(root) {
+  return missingRuntimeFiles(root).length === 0;
+}
+
+function validateRuntime(root) {
+  const missing = missingRuntimeFiles(root);
   if (missing.length) {
     throw new Error(`runtime is incomplete; missing: ${missing.join(', ')} (root: ${root})`);
   }
@@ -255,6 +264,7 @@ async function ensureRuntimeInstalled() {
 
 module.exports = {
   ensureRuntimeInstalled,
+  isRuntimeComplete,
   validateRuntime,
   runtimeDir,
   config

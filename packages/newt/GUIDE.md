@@ -16,7 +16,7 @@ Newt is published as `@newtjs/newt`. In app code the runtime name is `newt`:
 ```bash
 mkdir -p "my app" && cd "my app"
 npm init -y
-npm install @newtjs/newt@1.0.1
+npm install @newtjs/newt@1.0.2
 npx newt init .     # adds main.js, preload.js, src/; updates package.json
 npx newt .          # development
 npx newt build .    # dist/<app>/
@@ -31,7 +31,8 @@ consistently within an application.
 ### Required system libraries
 
 Newt is **not** dependency-free. The bundled Gecko runtime needs a Linux x64
-system with glibc, GTK 3, libdbus-1, ALSA, ATK/AT-SPI, cairo/pango,
+system with glibc >= 2.35 (Ubuntu 22.04+, Debian 12+, Fedora 36+, RHEL 9+),
+GTK 3, libdbus-1, ALSA, ATK/AT-SPI, cairo/pango,
 X11/XCB (`libxcb-shape0`, `libxcb-xfixes0`), `libxkbcommon`, `libxrandr` and
 Wayland client libraries. The native launcher links only libstdc++/libc and
 pthreads.
@@ -57,7 +58,7 @@ skips installation checks and is intended only for offline/prepared runtimes.
 
 Two artifacts are involved at install time:
 
-- npm package `@newtjs/newt@1.0.1` — API, types, CLI, app shell, docs and
+- npm package `@newtjs/newt@1.0.2` — API, types, CLI, app shell, docs and
   the **embedded native core** (`bin/newt-linux-x64`), built from this
   source tree. The installer never downloads a Core release.
 - Gecko runtime `v161.0.1-gecko` — downloaded with a pinned SHA256.

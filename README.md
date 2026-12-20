@@ -34,7 +34,7 @@ Build your own application chrome, navigation, toolbars and experiences using HT
 |---|---|
 | **Gecko Engine** | Web rendering powered by Mozilla's Gecko engine. |
 | **Node.js Main Process** | Build your application logic using Node.js. |
-| **BrowserWindow** | Create the native application window (one per process in 1.0.1). |
+| **BrowserWindow** | Create the native application window (one per process in 1.0.2). |
 | **WebContentsView** | Embed and control Gecko-powered web content. |
 | **IPC** | Communicate between the native host, Node.js main process and renderer. |
 | **Preload & Context Bridge** | Explicitly expose application APIs to web pages. |
@@ -61,7 +61,7 @@ Build your own application chrome, navigation, toolbars and experiences using HT
 
 ### Requirements
 
-- Linux x64.
+- Linux x64 with glibc >= 2.35 (Ubuntu 22.04+, Debian 12+, Fedora 36+, RHEL 9+).
 - Node.js 22.24.0 or newer (verified with Node.js 22.24.0 and 24.22.1).
 - npm.
 - Required system libraries: glibc, GTK 3, libdbus-1, ALSA, ATK/AT-SPI, cairo/pango, `libxcb-shape0`, `libxcb-xfixes0`, `libxkbcommon`, `libxrandr` and Wayland client libraries.
@@ -75,7 +75,7 @@ mkdir -p "my app" && cd "my app"
 
 npm init -y
 
-npm install @newtjs/newt@1.0.1
+npm install @newtjs/newt@1.0.2
 
 npx newt init .
 ```
@@ -171,7 +171,7 @@ The runtime repository provides independently distributed Gecko builds, allowing
 
 Newt.js pins a specific runtime version for each framework release to maintain reproducible builds.
 
-**Runtime currently used by Newt.js 1.0.1:**
+**Runtime currently used by Newt.js 1.0.2:**
 
 ```text
 Gecko 161.0.1

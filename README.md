@@ -10,7 +10,7 @@
 [![License](https://img.shields.io/npm/l/@newtjs/newt?style=flat)](LICENSE)
 [![Last Commit](https://img.shields.io/github/last-commit/newtjs/Newt?style=flat)](https://github.com/newtjs/Newt/commits/main)
 
-[Documentation](packages/newt/GUIDE.md) · [npm Package](https://www.npmjs.com/package/@newtjs/newt) · [Runtime](https://github.com/newtjs/Newt-Runtime) · [Releases](https://github.com/newtjs/Newt/releases)
+[Website](https://newt.js.org) · [Documentation](packages/newt/GUIDE.md) · [npm Package](https://www.npmjs.com/package/@newtjs/newt) · [Runtime](https://github.com/newtjs/Newt-Runtime) · [Releases](https://github.com/newtjs/Newt/releases)
 
 </div>
 
@@ -34,7 +34,7 @@ Build your own application chrome, navigation, toolbars and experiences using HT
 |---|---|
 | **Gecko Engine** | Web rendering powered by Mozilla's Gecko engine. |
 | **Node.js Main Process** | Build your application logic using Node.js. |
-| **BrowserWindow** | Create the native application window (one per process in 1.0.0). |
+| **BrowserWindow** | Create the native application window (one per process in 1.0.1). |
 | **WebContentsView** | Embed and control Gecko-powered web content. |
 | **IPC** | Communicate between the native host, Node.js main process and renderer. |
 | **Preload & Context Bridge** | Explicitly expose application APIs to web pages. |
@@ -75,7 +75,7 @@ mkdir -p "my app" && cd "my app"
 
 npm init -y
 
-npm install @newtjs/newt@1.0.0
+npm install @newtjs/newt@1.0.1
 
 npx newt init .
 ```
@@ -171,7 +171,7 @@ The runtime repository provides independently distributed Gecko builds, allowing
 
 Newt.js pins a specific runtime version for each framework release to maintain reproducible builds.
 
-**Runtime currently used by Newt.js 1.0.0:**
+**Runtime currently used by Newt.js 1.0.1:**
 
 ```text
 Gecko 161.0.1
@@ -279,6 +279,6 @@ Newt.js is distributed under the [MIT License](LICENSE).
 
 Built with Gecko and Node.js.
 
-[GitHub](https://github.com/newtjs/Newt) · [npm](https://www.npmjs.com/package/@newtjs/newt) · [Newt-Runtime](https://github.com/newtjs/Newt-Runtime)
+[Website](https://newt.js.org) · [GitHub](https://github.com/newtjs/Newt) · [npm](https://www.npmjs.com/package/@newtjs/newt) · [Newt-Runtime](https://github.com/newtjs/Newt-Runtime)
 
 </div>

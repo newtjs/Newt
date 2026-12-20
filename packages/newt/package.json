@@ -1,7 +1,8 @@
 {
   "name": "@newtjs/newt",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Node.js runtime API for Newt.js",
+  "homepage": "https://newt.js.org",
   "publishConfig": {
     "access": "public"
   },

@@ -5,9 +5,10 @@ Gecko 161.0.1 engine with a Node.js main process. It provides the UI shell
 and native integration for web views while you build the application chrome
 (tabs, toolbar, navigation) with HTML and Node.js.
 
+- Website: https://newt.js.org
 - Repository: https://github.com/newtjs/Newt
 - Runtime: https://github.com/newtjs/Newt-Runtime
-- Package: `@newtjs/newt@1.0.0`
+- Package: `@newtjs/newt@1.0.1`
 - Full API guide: [GUIDE.md](GUIDE.md)
 
 ## Requirements
@@ -29,7 +30,7 @@ and native integration for web views while you build the application chrome
 ```bash
 mkdir -p "my app" && cd "my app"
 npm init -y
-npm install @newtjs/newt@1.0.0
+npm install @newtjs/newt@1.0.1
 ```
 
 The package installs its runtime and downloads the pinned Gecko runtime

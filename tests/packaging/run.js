@@ -98,7 +98,8 @@ check('app and packaged app enable the default download directory', () => {
 let packed;
 check('npm pack --dry-run manifest', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
-  assert.equal(manifest.version, '1.0.0');
+  assert.equal(manifest.version, '1.0.1');
+  assert.equal(manifest.homepage, 'https://newt.js.org');
   assert.equal(manifest.publishConfig && manifest.publishConfig.access, 'public');
   assert.equal(manifest.repository && manifest.repository.type, 'git');
   assert.equal(manifest.repository && manifest.repository.url,
@@ -107,7 +108,7 @@ check('npm pack --dry-run manifest', () => {
   const result = must('npm', ['pack', '--dry-run', '--json'], { cwd: PKG }, 'npm pack --dry-run');
   packed = JSON.parse(result.stdout)[0];
   assert.equal(packed.name, '@newtjs/newt');
-  assert.equal(packed.version, '1.0.0');
+  assert.equal(packed.version, '1.0.1');
   const files = packed.files.map((f) => f.path);
   for (const required of [
     'bin/cli.js', 'bin/newt-linux-x64', 'scripts/postinstall.js',
@@ -226,6 +227,10 @@ check('newt init in a path with spaces', () => {
   assert.ok(fs.existsSync(path.join(appDir, 'main.js')));
   assert.ok(fs.existsSync(path.join(appDir, 'src', 'index.html')));
   assert.ok(/1\.0\.0/.test(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8')));
+  const generatedMain = fs.readFileSync(path.join(appDir, 'main.js'), 'utf8');
+  const generatedPreload = fs.readFileSync(path.join(appDir, 'preload.js'), 'utf8');
+  assert.ok(generatedMain.includes("require('@newtjs/newt')"), generatedMain);
+  assert.ok(generatedPreload.includes("require('@newtjs/newt')"), generatedPreload);
 });
 
 check('both module names resolve in installed app', () => {

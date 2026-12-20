@@ -2054,11 +2054,13 @@ async function loadPreload(preloadPath) {
     })
   });
 
+  const preloadModules = new Set(['newt', '@newtjs/newt']);
+
   const sandbox = {
     process: safeProcess,
     require: (id) => {
-      if (id === 'newt') return { contextBridge, ipcRenderer };
-      throw new Error('require is limited to "newt" in preload');
+      if (preloadModules.has(id)) return { contextBridge, ipcRenderer };
+      throw new Error('require is limited to "newt" and "@newtjs/newt" in preload');
     },
     console: {
       log: (...args) => console.log(...args),

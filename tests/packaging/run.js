@@ -98,7 +98,7 @@ check('app and packaged app enable the default download directory', () => {
 let packed;
 check('npm pack --dry-run manifest', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
-  assert.equal(manifest.version, '1.0.2');
+  assert.equal(manifest.version, '1.0.3');
   assert.equal(manifest.homepage, 'https://newt.js.org');
   assert.equal(manifest.publishConfig && manifest.publishConfig.access, 'public');
   assert.equal(manifest.repository && manifest.repository.type, 'git');
@@ -108,7 +108,7 @@ check('npm pack --dry-run manifest', () => {
   const result = must('npm', ['pack', '--dry-run', '--json'], { cwd: PKG }, 'npm pack --dry-run');
   packed = JSON.parse(result.stdout)[0];
   assert.equal(packed.name, '@newtjs/newt');
-  assert.equal(packed.version, '1.0.2');
+  assert.equal(packed.version, '1.0.3');
   const files = packed.files.map((f) => f.path);
   for (const required of [
     'bin/cli.js', 'bin/newt-linux-x64', 'scripts/postinstall.js',
@@ -222,7 +222,7 @@ check('newt --version, --help and no-argument help', () => {
   const bin = path.join(installDir, 'node_modules', '.bin', 'newt');
   const env = { NEWT_RUNTIME_DIR: runtimeRoot };
   const version = must(bin, ['--version'], { cwd: installDir, skip: false, env }, '--version');
-  assert.equal(version.stdout.trim(), '1.0.2');
+  assert.equal(version.stdout.trim(), '1.0.3');
   const help = must(bin, ['--help'], { cwd: installDir, skip: false, env }, '--help');
   assert.match(help.output, /Usage:/);
   assert.ok(help.output.includes('newt init [path]'), help.output);
@@ -366,6 +366,11 @@ check('desktop entry is escaped and unique', () => {
   } else {
     assert.equal(validator.status, 0, validator.stderr);
   }
+});
+
+check('packaged launcher meets the glibc floor', () => {
+  const result = must('node', ['scripts/check-glibc.js'], { cwd: PKG }, 'check-glibc');
+  assert.match(result.output, /allowed <= GLIBC_2\.35/);
 });
 
 check('ELF dependencies have no missing libraries', () => {

@@ -34,7 +34,7 @@ Build your own application chrome, navigation, toolbars and experiences using HT
 |---|---|
 | **Gecko Engine** | Web rendering powered by Mozilla's Gecko engine. |
 | **Node.js Main Process** | Build your application logic using Node.js. |
-| **BrowserWindow** | Create the native application window (one per process in 1.0.2). |
+| **BrowserWindow** | Create the native application window (one per process in 1.0.3). |
 | **WebContentsView** | Embed and control Gecko-powered web content. |
 | **IPC** | Communicate between the native host, Node.js main process and renderer. |
 | **Preload & Context Bridge** | Explicitly expose application APIs to web pages. |
@@ -75,7 +75,7 @@ mkdir -p "my app" && cd "my app"
 
 npm init -y
 
-npm install @newtjs/newt@1.0.2
+npm install @newtjs/newt@1.0.3
 
 npx newt init .
 ```
@@ -171,7 +171,7 @@ The runtime repository provides independently distributed Gecko builds, allowing
 
 Newt.js pins a specific runtime version for each framework release to maintain reproducible builds.
 
-**Runtime currently used by Newt.js 1.0.2:**
+**Runtime currently used by Newt.js 1.0.3:**
 
 ```text
 Gecko 161.0.1
@@ -249,6 +249,11 @@ node tests/packaging/run.js
 ### Publishing
 
 npm Trusted Publishing requires Node.js 22.14.0 or newer and npm 11.5.1 or newer. These are publishing requirements, not runtime requirements for users.
+
+The release workflow builds the launcher on `ubuntu-22.04`, stages it into
+`packages/newt/bin/newt-linux-x64`, verifies the glibc floor and publishes the
+npm package from that staged tree. A local `npm publish` also checks the
+launcher and fails if it requires glibc newer than 2.35.
 
 ---
 

@@ -2,6 +2,18 @@
 
 All notable changes to Newt.js are documented in this file.
 
+## 1.0.3
+
+### Fixed
+
+- The npm package now ships the launcher built on `ubuntu-22.04` (glibc 2.35
+  baseline). The 1.0.2 npm tarball shipped a local Fedora build that required
+  glibc 2.38, while the GitHub release artifact was correct.
+- The release workflow now copies the freshly built launcher into
+  `packages/newt/bin/newt-linux-x64`, verifies its glibc floor and publishes
+  the npm package from that staged tree.
+- `npm publish` now refuses a launcher that requires glibc newer than 2.35.
+
 ## 1.0.2
 
 ### Added

@@ -16,7 +16,7 @@ Newt is published as `@newtjs/newt`. In app code the runtime name is `newt`:
 ```bash
 mkdir -p "my app" && cd "my app"
 npm init -y
-npm install @newtjs/newt@1.0.2
+npm install @newtjs/newt@1.0.3
 npx newt init .     # adds main.js, preload.js, src/; updates package.json
 npx newt .          # development
 npx newt build .    # dist/<app>/
@@ -58,7 +58,7 @@ skips installation checks and is intended only for offline/prepared runtimes.
 
 Two artifacts are involved at install time:
 
-- npm package `@newtjs/newt@1.0.2` — API, types, CLI, app shell, docs and
+- npm package `@newtjs/newt@1.0.3` — API, types, CLI, app shell, docs and
   the **embedded native core** (`bin/newt-linux-x64`), built from this
   source tree. The installer never downloads a Core release.
 - Gecko runtime `v161.0.1-gecko` — downloaded with a pinned SHA256.

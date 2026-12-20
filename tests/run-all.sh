@@ -110,7 +110,7 @@ run_packaging() {
   echo "[run-all] RUN packaging"
   timeout 600 node "$ROOT/tests/packaging/run.js" >"$log" 2>&1
   local ec=$?
-  if [ $ec -eq 0 ] && grep -q '\[PKG\] SUMMARY 18/18 PASS' "$log"; then
+  if [ $ec -eq 0 ] && grep -q '\[PKG\] SUMMARY 19/19 PASS' "$log"; then
     pass "packaging"
   else
     fail "packaging" "exit=$ec tail: $(tail -4 "$log" | tr '\n' ' ')"

@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -47,10 +48,17 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DNEWT_VERSION="$VERSION"
           cmake --build build --config Release
 
+      - name: Stage npm launcher
+        run: |
+          cp build/newt packages/newt/bin/newt-linux-x64
+          chmod 755 packages/newt/bin/newt-linux-x64
+          cmp build/newt packages/newt/bin/newt-linux-x64
+
       - name: Verify glibc floor
         run: |
-          max_glibc=$(objdump -T build/newt | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
-          max_glibcxx=$(objdump -T build/newt | grep -o 'GLIBCXX_[0-9.]*' | sort -uV | tail -1)
+          launcher=packages/newt/bin/newt-linux-x64
+          max_glibc=$(objdump -T "$launcher" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          max_glibcxx=$(objdump -T "$launcher" | grep -o 'GLIBCXX_[0-9.]*' | sort -uV | tail -1)
           echo "Launcher max GLIBC:   $max_glibc"
           echo "Launcher max GLIBCXX: $max_glibcxx"
           if [ "$(printf '%s\n' "GLIBC_2.35" "$max_glibc" | sort -V | tail -1)" != "GLIBC_2.35" ]; then
@@ -89,3 +97,10 @@ jobs:
             newt-linux-x64.tar.gz
             newt-linux-x64.tar.gz.sha256
           generate_release_notes: true
+
+      - name: Publish to npm
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: packages/newt
+        run: |
+          npm --version
+          npm publish --provenance --access public

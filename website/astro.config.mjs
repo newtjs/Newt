@@ -4,8 +4,7 @@ import starlight from '@astrojs/starlight';
 const docs = 'docs/latest';
 
 export default defineConfig({
-  site: 'https://newtjs.github.io',
-  base: '/Newt',
+ site: 'https://newt.js.org',
   integrations: [
     starlight({
       title: 'Newt.js',

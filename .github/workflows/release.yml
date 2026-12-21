@@ -98,6 +98,27 @@ jobs:
             newt-linux-x64.tar.gz.sha256
           generate_release_notes: true
 
+      - name: Generate Happy Builder summary
+        id: ai
+        uses: pullfrog/pullfrog@v0
+        with:
+          prompt_file: .github/release-notes-prompt.md
+        env:
+          OPENAI_COMPATIBLE_BASE_URL: https://integrate.api.nvidia.com/v1
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          OPENAI_COMPATIBLE_MODEL: nvidia/nemotron-3-ultra-550b-a55b
+          OPENAI_COMPATIBLE_CONTEXT: "256000"
+          OPENAI_COMPATIBLE_MAX_OUTPUT: "16384"
+
+      - name: Prepend summary to release body
+        if: steps.ai.outputs.result != ''
+        env:
+          GH_TOKEN: ${{ steps.builder-token.outputs.token }}
+        run: |
+          CURRENT_BODY=$(gh release view "${{ github.ref_name }}" --json body -q .body)
+          printf "%s\n\n---\n\n%s\n" "${{ steps.ai.outputs.result }}" "$CURRENT_BODY" > combined.md
+          gh release edit "${{ github.ref_name }}" --notes-file combined.md
+
       - name: Publish to npm
         if: startsWith(github.ref, 'refs/tags/v')
         working-directory: packages/newt

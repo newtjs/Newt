@@ -1,0 +1,18 @@
+{
+  "1.0.3": {
+    "glibc": "2.34",
+    "platforms": ["Ubuntu 22.04+", "Debian 12+", "Fedora 36+", "RHEL 9+"]
+  },
+  "1.0.2": {
+    "glibc": "2.35 (GitHub tarball) / 2.38 (npm)",
+    "platforms": ["Ubuntu 22.04+ (GitHub)", "Ubuntu 24.04+ (npm)"]
+  },
+  "1.0.1": {
+    "glibc": "2.38",
+    "platforms": ["Ubuntu 24.04+", "Fedora 40+"]
+  },
+  "1.0.0": {
+    "glibc": "2.38",
+    "platforms": ["Ubuntu 24.04+", "Fedora 40+"]
+  }
+}
